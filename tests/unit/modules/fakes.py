@@ -141,6 +141,9 @@ class InMemoryLoginAttempts:
     def lock(self, keys: Iterable[str]) -> None:
         self.locked = [*getattr(self, "locked", []), sorted(keys)]
 
+    def delete_older_than(self, moment: datetime) -> None:
+        self.rows = [(key, at) for key, at in self.rows if at >= moment]
+
     def count_since(self, key: str, since: datetime) -> int:
         return sum(1 for row_key, at in self.rows if row_key == key and at >= since)
 

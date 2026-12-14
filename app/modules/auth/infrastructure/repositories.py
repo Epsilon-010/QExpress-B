@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.auth.domain.session import RefreshToken
@@ -70,6 +70,9 @@ class SqlAlchemyLoginAttemptRepository:
     def add(self, key: str, at: datetime) -> None:
         self._session.add(LoginAttemptModel(key=key, created_at=at))
         self._session.flush()
+
+    def delete_older_than(self, moment: datetime) -> None:
+        self._session.execute(delete(LoginAttemptModel).where(LoginAttemptModel.created_at < moment))
 
     def count_since(self, key: str, since: datetime) -> int:
         statement = (

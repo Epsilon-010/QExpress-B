@@ -196,6 +196,19 @@ def test_failures_older_than_the_window_no_longer_count() -> None:
     assert world.login().user == world.user
 
 
+def test_attempts_older_than_the_window_are_deleted_on_the_next_login() -> None:
+    world = World()
+    for _ in range(3):
+        with pytest.raises(InvalidCredentialsError):
+            world.login(password="wrong-password")
+    assert len(world.attempts.rows) == 6  # one per key: client and account
+
+    world.clock.advance(timedelta(minutes=15, seconds=1))
+    world.login()
+
+    assert world.attempts.rows == []
+
+
 def test_an_account_is_limited_across_clients() -> None:
     world = World()
     for client in range(8):

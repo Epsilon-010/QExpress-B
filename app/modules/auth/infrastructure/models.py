@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Uuid
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.shared.infrastructure.database import Base, CreatedAt, UUIDPrimaryKey
@@ -26,3 +26,5 @@ class LoginAttemptModel(UUIDPrimaryKey, CreatedAt, Base):
     __tablename__ = "login_attempts"
 
     key: Mapped[str] = mapped_column(String(400), index=True)
+
+    __table_args__ = (Index("ix_login_attempts_created_at", "created_at"),)

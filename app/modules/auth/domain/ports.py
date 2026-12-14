@@ -45,4 +45,7 @@ class LoginAttemptRepository(Protocol):
 
     def add(self, key: str, at: datetime) -> None: ...
 
+    def delete_older_than(self, moment: datetime) -> None:
+        """Forget attempts that fell out of the window, so the table does not grow forever."""
+
     def count_since(self, key: str, since: datetime) -> int: ...
