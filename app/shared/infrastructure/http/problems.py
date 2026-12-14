@@ -63,8 +63,15 @@ def problem(status: int, detail: str) -> HTTPException:
     return HTTPException(status_code=status, detail=detail)
 
 
+def _title(status: int) -> str:
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return "Error"
+
+
 def _response(status: int, detail: str, **extra: Any) -> JSONResponse:
-    body = Problem(title=HTTPStatus(status).phrase, status=status, detail=detail).model_dump() | extra
+    body = Problem(title=_title(status), status=status, detail=detail).model_dump() | extra
     return JSONResponse(body, status_code=status, media_type=PROBLEM_MEDIA_TYPE)
 
 

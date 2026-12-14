@@ -17,7 +17,10 @@ def test_health_reports_503_as_a_problem_when_the_database_is_down(client: TestC
         def execute(self, *args: object, **kwargs: object) -> None:  # type: ignore[override]
             raise OperationalError("SELECT 1", {}, Exception("connection refused"))
 
-    client.app.dependency_overrides[get_session] = BrokenSession  # type: ignore[attr-defined]
+    def broken_session() -> Session:
+        return BrokenSession()
+
+    client.app.dependency_overrides[get_session] = broken_session  # type: ignore[attr-defined]
 
     response = client.get("/api/v1/health")
 
