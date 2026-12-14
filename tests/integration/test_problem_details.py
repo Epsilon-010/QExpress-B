@@ -1,5 +1,6 @@
 """Every 4xx/5xx answer follows RFC 9457 (application/problem+json)."""
 
+import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict
@@ -88,5 +89,9 @@ def test_an_unhandled_error_is_a_500_problem_without_internal_details() -> None:
     assert "secret" not in response.text
 
 
-def test_settings_are_importable_for_app_creation() -> None:
-    assert Settings(database_url="postgresql+psycopg://u:p@127.0.0.1/db").environment == "development"
+def test_environment_defaults_to_development_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+
+    settings = Settings(_env_file=None, database_url="postgresql+psycopg://u:p@127.0.0.1/db")
+
+    assert settings.environment == "development"
