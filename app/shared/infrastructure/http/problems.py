@@ -10,6 +10,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
+from app.shared.domain.errors import (
+    AuthenticationError,
+    ConflictError,
+    DomainError,
+    InvalidValueError,
+    NotFoundError,
+    PermissionDeniedError,
+    RateLimitedError,
+)
+
 logger = logging.getLogger(__name__)
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
@@ -58,6 +68,31 @@ PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
+_DOCUMENTED_ERRORS = {
+    401: "Not authenticated, or the session is no longer valid",
+    403: "The role of the caller does not allow this",
+    404: "The resource does not exist",
+    409: "The request conflicts with the current data",
+    429: "Too many attempts",
+}
+
+
+def problem_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
+    """OpenAPI entries for the error answers of a route, added on top of `PROBLEM_RESPONSES`."""
+    return {status: _documented(Problem, _DOCUMENTED_ERRORS[status]) for status in statuses}
+
+
+# One HTTP status per category of business error; the first match wins.
+_DOMAIN_STATUSES: list[tuple[type[DomainError], int]] = [
+    (InvalidValueError, 422),
+    (AuthenticationError, 401),
+    (PermissionDeniedError, 403),
+    (NotFoundError, 404),
+    (ConflictError, 409),
+    (RateLimitedError, 429),
+]
+
+
 def problem(status: int, detail: str) -> HTTPException:
     """Build the exception a router raises to answer with a problem document."""
     return HTTPException(status_code=status, detail=detail)
@@ -70,14 +105,15 @@ def _title(status: int) -> str:
         return "Error"
 
 
-def _response(status: int, detail: str, **extra: Any) -> JSONResponse:
+def problem_response(status: int, detail: str, **extra: Any) -> JSONResponse:
+    """Build a problem document directly, for the few answers that also need headers or cookies."""
     body = Problem(title=_title(status), status=status, detail=detail).model_dump() | extra
     return JSONResponse(body, status_code=status, media_type=PROBLEM_MEDIA_TYPE)
 
 
 async def _http_exception(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, HTTPException)
-    response = _response(exc.status_code, str(exc.detail))
+    response = problem_response(exc.status_code, str(exc.detail))
     response.headers.update(exc.headers or {})
     return response
 
@@ -86,15 +122,27 @@ async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestValidationError)
     errors = [FieldError(loc=list(e["loc"]), msg=e["msg"], type=e["type"]).model_dump() for e in exc.errors()]
     fields = sorted({str(error["loc"][-1]) for error in errors})
-    return _response(422, f"Invalid fields: {', '.join(fields)}", errors=errors)
+    return problem_response(422, f"Invalid fields: {', '.join(fields)}", errors=errors)
+
+
+def domain_error_response(error: DomainError) -> JSONResponse:
+    status = next((code for kind, code in _DOMAIN_STATUSES if isinstance(error, kind)), 400)
+    extra: dict[str, Any] = {"errors": []} if status == 422 else {}
+    return problem_response(status, str(error), **extra)
+
+
+async def _domain_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, DomainError)
+    return domain_error_response(exc)
 
 
 async def _unhandled_error(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled error", exc_info=exc)
-    return _response(500, "Unexpected error")
+    return problem_response(500, "Unexpected error")
 
 
 def install_problem_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_exception)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(DomainError, _domain_error)
     app.add_exception_handler(Exception, _unhandled_error)
