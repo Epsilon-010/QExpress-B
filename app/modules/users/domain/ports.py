@@ -1,0 +1,31 @@
+from typing import Protocol
+from uuid import UUID
+
+from app.modules.users.domain.user import User
+
+
+class UserRepository(Protocol):
+    def add(self, user: User) -> None:
+        """Insert the user. Raises `EmailAlreadyInUseError` when the email is taken."""
+
+    def update(self, user: User) -> None:
+        """Save every field of an existing user. Raises `EmailAlreadyInUseError` when the email is taken."""
+
+    def get(self, user_id: UUID) -> User | None: ...
+
+    def get_for_update(self, user_id: UUID) -> User | None:
+        """Read the user and lock its row until the transaction ends."""
+
+    def get_by_email(self, email: str) -> User | None: ...
+
+    def list_all(self) -> list[User]: ...
+
+    def delete(self, user_id: UUID) -> None:
+        """Remove the user. Raises `UserHasActivityError` when its activity still references it."""
+
+    def count_other_active_admins(self, user_id: UUID) -> int:
+        """Count the active admins other than `user_id`, locking them until the transaction ends."""
+
+
+class PasswordHasher(Protocol):
+    def hash(self, password: str) -> str: ...
