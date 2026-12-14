@@ -3,6 +3,8 @@
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.modules.auth.infrastructure import router as auth
+from app.modules.users.infrastructure import router as users
 from app.shared.infrastructure.config import Settings, get_settings
 from app.shared.infrastructure.http import health
 from app.shared.infrastructure.http.problems import PROBLEM_RESPONSES, install_problem_handlers
@@ -13,6 +15,8 @@ API_PREFIX = "/api/v1"
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="QExpress API", version="0.1.0")
+    # Dependencies read the settings this app was built with, not the process-wide ones.
+    app.dependency_overrides[get_settings] = lambda: settings
     install_problem_handlers(app)
     if settings.cors_origins:
         app.add_middleware(
@@ -25,6 +29,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api = APIRouter(prefix=API_PREFIX, responses=PROBLEM_RESPONSES)
     api.include_router(health.router)
+    api.include_router(auth.router)
+    api.include_router(users.router)
     app.include_router(api)
     return app
 

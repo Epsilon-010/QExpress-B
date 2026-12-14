@@ -1,16 +1,48 @@
-"""Schemathesis: every route must behave as its OpenAPI schema says."""
+"""Schemathesis: every route must behave as its OpenAPI schema says.
+
+Whenever Schemathesis sends the session cookie, its made-up value is replaced by the session of a
+real admin, so the protected routes are exercised past the permission check. The calls it makes
+without the cookie stay as they are and must be refused.
+"""
+
+from datetime import timedelta
+from uuid import UUID
 
 import schemathesis
 from hypothesis import HealthCheck, settings
 from sqlalchemy import Engine
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.main import create_app
+from app.modules.auth.domain.session import AccessClaims
+from app.modules.auth.infrastructure.cookies import ACCESS_COOKIE
+from app.modules.auth.infrastructure.jwt_codec import JwtAccessTokenCodec
+from app.modules.users.domain.user import Role
+from app.modules.users.infrastructure.models import UserModel
+from app.shared.domain.clock import utc_now
 from app.shared.infrastructure.config import get_settings
 from app.shared.infrastructure.database import get_session
 
 _app = create_app(get_settings())
 schema = schemathesis.openapi.from_asgi("/openapi.json", _app)
+
+ADMIN_ID = UUID("5b8f5a3e-7d0c-4c5e-9a55-0d2f3c1b7e10")
+
+
+def _admin_access_token(session: Session) -> str:
+    """Make sure the admin exists and return a fresh access token for it."""
+    session.execute(
+        insert(UserModel)
+        .values(
+            id=ADMIN_ID, name="Admin 1", email="admin1@example.com", password_hash="not-a-hash", role=Role.ADMIN.value
+        )
+        .on_conflict_do_nothing()
+    )
+    session.commit()
+    claims = AccessClaims(user_id=ADMIN_ID, role=Role.ADMIN, session_version=1)
+    codec = JwtAccessTokenCodec(get_settings().jwt_secret.get_secret_value())
+    return codec.encode(claims, utc_now() + timedelta(minutes=5))
 
 
 @schema.parametrize()
@@ -18,7 +50,10 @@ schema = schemathesis.openapi.from_asgi("/openapi.json", _app)
 def test_api_matches_its_contract(
     case: schemathesis.Case,  # type: ignore[type-arg]
     engine: Engine,
+    clean_database: None,
 ) -> None:
     with Session(engine, expire_on_commit=False) as session:
         _app.dependency_overrides[get_session] = lambda: session
+        if case.cookies and ACCESS_COOKIE in case.cookies:
+            case.cookies[ACCESS_COOKIE] = _admin_access_token(session)
         case.call_and_validate()
