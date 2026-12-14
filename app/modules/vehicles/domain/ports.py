@@ -1,0 +1,30 @@
+from typing import Protocol
+from uuid import UUID
+
+from app.modules.vehicles.domain.vehicle import Vehicle, VehicleSearch
+from app.shared.domain.pagination import Page
+
+
+class VehicleRepository(Protocol):
+    def add(self, vehicle: Vehicle) -> None:
+        """Insert the vehicle. Raises `VinAlreadyRegisteredError` when another one has its serial number."""
+
+    def update(self, vehicle: Vehicle) -> None:
+        """Save every field of an existing vehicle. Raises `VinAlreadyRegisteredError` like `add`."""
+
+    def get(self, vehicle_id: UUID) -> Vehicle | None: ...
+
+    def get_for_update(self, vehicle_id: UUID) -> Vehicle | None:
+        """Read the vehicle and lock its row until the transaction ends."""
+
+    def search(
+        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
+    ) -> Page[Vehicle]:
+        """One page of the matching vehicles ordered by brand and model; `total` counts every match."""
+
+
+class CustomerDirectory(Protocol):
+    """What the vehicles module needs from the customers module."""
+
+    def ensure_exists(self, customer_id: UUID) -> None:
+        """Raise the customers module's not-found error when there is no such customer."""

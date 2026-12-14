@@ -10,8 +10,14 @@ from uuid import UUID
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditEntry
 from app.modules.auth.domain.session import AccessClaims, RefreshToken
+from app.modules.customers.domain.customer import Customer, CustomerSearch
+from app.modules.customers.domain.errors import CustomerNotFoundError
 from app.modules.users.domain.errors import EmailAlreadyInUseError
 from app.modules.users.domain.user import Role, User
+from app.modules.vehicles.domain.errors import VinAlreadyRegisteredError
+from app.modules.vehicles.domain.vehicle import Vehicle, VehicleSearch
+from app.modules.workers.domain.worker import Worker
+from app.shared.domain.pagination import Page
 
 
 class FixedClock:
@@ -160,3 +166,94 @@ class FakeCodec:
     def decode(self, token: str) -> AccessClaims | None:
         issued = self.issued.get(token)
         return issued[0] if issued else None
+
+
+class InMemoryWorkers:
+    def __init__(self) -> None:
+        self.rows: dict[UUID, Worker] = {}
+        self.locked: list[UUID] = []
+
+    def add(self, worker: Worker) -> None:
+        self.rows[worker.id] = worker
+
+    def update(self, worker: Worker) -> None:
+        self.rows[worker.id] = worker
+
+    def get(self, worker_id: UUID) -> Worker | None:
+        return self.rows.get(worker_id)
+
+    def get_for_update(self, worker_id: UUID) -> Worker | None:
+        self.locked.append(worker_id)
+        return self.rows.get(worker_id)
+
+    def list_all(self, active: bool | None = None) -> list[Worker]:
+        workers = [worker for worker in self.rows.values() if active is None or worker.is_active is active]
+        return sorted(workers, key=lambda worker: worker.name.lower())
+
+
+class InMemoryCustomers:
+    def __init__(self) -> None:
+        self.rows: dict[UUID, Customer] = {}
+        self.locked: list[UUID] = []
+
+    def add(self, customer: Customer) -> None:
+        self.rows[customer.id] = customer
+
+    def update(self, customer: Customer) -> None:
+        self.rows[customer.id] = customer
+
+    def get(self, customer_id: UUID) -> Customer | None:
+        return self.rows.get(customer_id)
+
+    def get_for_update(self, customer_id: UUID) -> Customer | None:
+        self.locked.append(customer_id)
+        return self.rows.get(customer_id)
+
+    def search(self, criteria: CustomerSearch | None, limit: int, offset: int) -> Page[Customer]:
+        found = [customer for customer in self.rows.values() if criteria is None or criteria.matches(customer)]
+        found.sort(key=lambda customer: customer.name.lower())
+        return Page(items=found[offset : offset + limit], total=len(found))
+
+    def ensure_exists(self, customer_id: UUID) -> None:
+        """Stands in for the customers module when the vehicles use cases ask about a customer."""
+        if customer_id not in self.rows:
+            raise CustomerNotFoundError
+
+
+class InMemoryVehicles:
+    def __init__(self) -> None:
+        self.rows: dict[UUID, Vehicle] = {}
+        self.locked: list[UUID] = []
+
+    def _ensure_vin_is_free(self, vehicle: Vehicle) -> None:
+        if vehicle.vin is not None and any(
+            other.vin == vehicle.vin and other.id != vehicle.id for other in self.rows.values()
+        ):
+            raise VinAlreadyRegisteredError
+
+    def add(self, vehicle: Vehicle) -> None:
+        self._ensure_vin_is_free(vehicle)
+        self.rows[vehicle.id] = vehicle
+
+    def update(self, vehicle: Vehicle) -> None:
+        self._ensure_vin_is_free(vehicle)
+        self.rows[vehicle.id] = vehicle
+
+    def get(self, vehicle_id: UUID) -> Vehicle | None:
+        return self.rows.get(vehicle_id)
+
+    def get_for_update(self, vehicle_id: UUID) -> Vehicle | None:
+        self.locked.append(vehicle_id)
+        return self.rows.get(vehicle_id)
+
+    def search(
+        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
+    ) -> Page[Vehicle]:
+        found = [
+            vehicle
+            for vehicle in self.rows.values()
+            if (customer_id is None or vehicle.customer_id == customer_id)
+            and (criteria is None or criteria.matches(vehicle))
+        ]
+        found.sort(key=lambda vehicle: (vehicle.brand.lower(), vehicle.model.lower()))
+        return Page(items=found[offset : offset + limit], total=len(found))
