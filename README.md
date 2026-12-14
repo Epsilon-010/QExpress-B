@@ -35,6 +35,19 @@ changing its password or role closes its sessions. Five failed logins from one a
 email (or fifty for one email from anywhere) within 15 minutes block further attempts until the
 window passes. The settings are described in `.env.example`.
 
+## Catalogs
+
+`/api/v1/workers`, `/api/v1/customers` and `/api/v1/vehicles` are open to admin and staff. Each has
+list, create, read and update routes and no delete: a worker is deactivated with `is_active`.
+
+- Customers and vehicles are listed in pages: `?q=<text>&limit=<1-100, default 25>&offset=<n>` answers
+  `{"items": [...], "total": <all matches>}`. Vehicles also take `?customer_id=<uuid>`; workers take
+  `?active=<true|false>` and are not paged.
+- In an update a missing or `null` field is left as it is; an empty string clears an optional field.
+- Plates are stored uppercase without spaces or dashes, the VIN and the RFC uppercase. A VIN can belong
+  to one vehicle only (409 otherwise); customers may share name and phone.
+- Every create and update writes its audit entry in the same transaction.
+
 ## Commands
 
 | Task | Command |

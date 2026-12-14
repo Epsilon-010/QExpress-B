@@ -4,7 +4,10 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.modules.auth.infrastructure import router as auth
+from app.modules.customers.infrastructure import router as customers
 from app.modules.users.infrastructure import router as users
+from app.modules.vehicles.infrastructure import router as vehicles
+from app.modules.workers.infrastructure import router as workers
 from app.shared.infrastructure.config import Settings, get_settings
 from app.shared.infrastructure.http import health
 from app.shared.infrastructure.http.problems import PROBLEM_RESPONSES, install_problem_handlers
@@ -31,6 +34,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(health.router)
     api.include_router(auth.router)
     api.include_router(users.router)
+    api.include_router(workers.router)
+    api.include_router(customers.router)
+    api.include_router(vehicles.router)
     app.include_router(api)
     return app
 
