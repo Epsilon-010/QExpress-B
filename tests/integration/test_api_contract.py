@@ -46,7 +46,13 @@ def _admin_access_token(session: Session) -> str:
 
 
 @schema.parametrize()
-@settings(max_examples=25, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+# The text patterns of the inputs make Hypothesis discard many candidates before it finds valid ones.
+# That health check measures generation speed, not the API, and it made this test fail at random.
+@settings(
+    max_examples=25,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.filter_too_much],
+)
 def test_api_matches_its_contract(
     case: schemathesis.Case,  # type: ignore[type-arg]
     engine: Engine,

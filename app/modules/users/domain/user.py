@@ -7,6 +7,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from app.modules.users.domain.errors import InvalidEmailError, InvalidNameError, WeakPasswordError
+from app.shared.domain.text import required_text
 
 MAX_NAME_LENGTH = 120
 MAX_EMAIL_LENGTH = 254
@@ -18,8 +19,6 @@ AUDIT_ENTITY = "user"
 AUDIT_SECRET_FIELDS = frozenset({"password"})
 
 _EMAIL = re.compile(EMAIL_PATTERN)
-_LAST_CONTROL_CHARACTER = 31
-_DELETE_CHARACTER = 127
 
 
 class Role(StrEnum):
@@ -35,15 +34,8 @@ def normalize_email(raw: str) -> str:
     return email
 
 
-def _is_control(char: str) -> bool:
-    return ord(char) <= _LAST_CONTROL_CHARACTER or ord(char) == _DELETE_CHARACTER
-
-
 def normalize_name(raw: str) -> str:
-    name = raw.strip()
-    if not name or len(name) > MAX_NAME_LENGTH or any(_is_control(char) for char in name):
-        raise InvalidNameError
-    return name
+    return required_text(raw, MAX_NAME_LENGTH, InvalidNameError)
 
 
 def validate_password(password: str) -> str:
