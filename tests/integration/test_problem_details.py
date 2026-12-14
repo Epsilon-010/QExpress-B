@@ -54,6 +54,34 @@ def test_a_raised_problem_keeps_its_status_and_detail() -> None:
     }
 
 
+def test_a_status_code_without_a_standard_phrase_still_answers_a_problem() -> None:
+    app = _app()
+
+    @app.get("/custom")
+    def custom() -> None:
+        raise problem(499, "Client closed the request")
+
+    response = TestClient(app, raise_server_exceptions=False).get("/custom")
+
+    assert response.status_code == 499
+    assert response.json() == {
+        "type": "about:blank",
+        "title": "Error",
+        "status": 499,
+        "detail": "Client closed the request",
+    }
+
+
+def test_a_wildcard_cors_origin_is_rejected_because_cookies_carry_the_session() -> None:
+    with pytest.raises(ValueError, match="CORS origins must be explicit"):
+        Settings(
+            _env_file=None,
+            database_url="postgresql+psycopg://u:p@127.0.0.1/db",
+            jwt_secret="s" * 32,
+            cors_origins=["*"],
+        )
+
+
 def test_an_unknown_route_is_a_404_problem(client: TestClient) -> None:
     response = client.get("/api/v1/does-not-exist")
 
@@ -92,6 +120,6 @@ def test_an_unhandled_error_is_a_500_problem_without_internal_details() -> None:
 def test_environment_defaults_to_development_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ENVIRONMENT", raising=False)
 
-    settings = Settings(_env_file=None, database_url="postgresql+psycopg://u:p@127.0.0.1/db")
+    settings = Settings(_env_file=None, database_url="postgresql+psycopg://u:p@127.0.0.1/db", jwt_secret="s" * 32)
 
     assert settings.environment == "development"

@@ -1,10 +1,11 @@
 """Shared fixtures: a migrated test database and an HTTP client bound to it."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import psycopg
 import pytest
 from alembic.config import Config
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
@@ -14,6 +15,9 @@ from alembic import command
 from app.main import create_app
 from app.shared.infrastructure.config import Settings, get_settings
 from app.shared.infrastructure.database import get_session
+
+# HTTPS, so the client sends back the `Secure` session cookies like a browser in production does.
+BASE_URL = "https://testserver"
 
 
 def _test_database_url() -> str:
@@ -32,7 +36,9 @@ def _create_database_if_missing(database_url: str) -> None:
 
 @pytest.fixture(scope="session")
 def settings() -> Settings:
-    return get_settings().model_copy(update={"database_url": _test_database_url(), "environment": "test"})
+    return get_settings().model_copy(
+        update={"database_url": _test_database_url(), "environment": "test", "cookie_secure": True}
+    )
 
 
 @pytest.fixture(scope="session")
@@ -47,10 +53,16 @@ def engine(settings: Settings) -> Iterator[Engine]:
 
 
 @pytest.fixture
-def session(engine: Engine) -> Iterator[Session]:
+def clean_database(engine: Engine) -> Iterator[None]:
+    """Empty every table once the test is over."""
+    yield
+    _truncate_all(engine)
+
+
+@pytest.fixture
+def session(engine: Engine, clean_database: None) -> Iterator[Session]:
     with Session(engine, expire_on_commit=False) as session:
         yield session
-    _truncate_all(engine)
 
 
 def _truncate_all(engine: Engine) -> None:
@@ -64,8 +76,27 @@ def _truncate_all(engine: Engine) -> None:
 
 
 @pytest.fixture
-def client(settings: Settings, session: Session) -> Iterator[TestClient]:
+def app(settings: Settings, session: Session) -> FastAPI:
     app = create_app(settings)
     app.dependency_overrides[get_session] = lambda: session
-    with TestClient(app, raise_server_exceptions=False) as client:
-        yield client
+    return app
+
+
+@pytest.fixture
+def new_client(app: FastAPI) -> Iterator[Callable[..., TestClient]]:
+    """Build one more client of the same app: its own cookies and, optionally, its own address."""
+    clients: list[TestClient] = []
+
+    def build(ip: str = "testclient") -> TestClient:
+        client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False, client=(ip, 50000))
+        clients.append(client)
+        return client
+
+    yield build
+    for client in clients:
+        client.close()
+
+
+@pytest.fixture
+def client(new_client: Callable[..., TestClient]) -> TestClient:
+    return new_client()

@@ -4,6 +4,7 @@ from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
 
+import app.shared.infrastructure.models  # noqa: F401 - registers every table on the metadata
 from alembic import context
 from app.shared.infrastructure.config import get_settings
 from app.shared.infrastructure.database import Base

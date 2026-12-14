@@ -83,6 +83,7 @@ ignore_missing_imports = true
 # 80 skips attribute-level guesses: Pydantic fields and SQLAlchemy columns are read by the framework.
 paths = ["app", "scripts"]
 min_confidence = 80
+ignore_names = ["cls"]  # Pydantic validators are classmethods that may not use cls
 
 [tool.mutmut]
 # Mutation testing targets pure domain rules only; run it in WSL (it does not run on native Windows).

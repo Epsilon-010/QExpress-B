@@ -7,8 +7,35 @@ cp .env.example .env
 docker compose up -d postgres
 uv sync
 uv run alembic upgrade head
-uv run uvicorn app.main:app --factory --reload --port 8030
+uv run python -m app.seed --admin-email admin1@example.com --admin-name "Admin 1"
+uv run python -m app.serve --reload   # port 8030; never start uvicorn by hand (see app/serve.py)
 ```
+
+Before the first run, replace `JWT_SECRET` in `.env` with your own random value (the command is in
+`.env.example`).
+
+## First admin
+
+Users are created from the app by an admin, so the first admin comes from the command line:
+
+```bash
+uv run python -m app.seed --admin-email admin1@example.com --admin-name "Admin 1"
+```
+
+The password (at least 10 characters) is taken from `--admin-password`, then from the
+`SEED_ADMIN_PASSWORD` variable, and otherwise the command asks for it without showing it. Prefer the
+prompt or the variable: an option typed in the terminal stays in the shell history. Running the
+command again with an email that already exists reports it and changes nothing.
+
+## Sessions
+
+Login sets two cookies that scripts cannot read: a 15-minute access token (`/api`) and a refresh
+token (`/api/v1/auth`) that lasts 7 days for an admin and 12 hours for staff. Deactivating a user or
+changing its password or role closes its sessions. Five failed logins from one address for the same
+email (or fifty for one email from anywhere) within 15 minutes block further attempts until the
+window passes. The settings are described in `.env.example`.
+
+## Commands
 
 | Task | Command |
 |---|---|
