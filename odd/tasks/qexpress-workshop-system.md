@@ -23,7 +23,7 @@ Assumptions (not user statements): two git repos, as the folders were created; s
 
 ## Tasks
 
-- [ ] T0 Foundation: dependencies, Tailwind, quality tooling, Postgres, Alembic, CI. Specs S1, S2. Route: inline. Commit:
+- [x] T0 Foundation: dependencies, Tailwind, quality tooling, Postgres, Alembic, CI. Specs S1, S2. Route: inline. Commits: QBackend d609124, 081e324; QFrontend 56adc26, 21e294d.
 - [ ] T1 Login, users and permissions. Specs S2, S9, S10. Route: inline. Commit:
 - [ ] T2 Workers, customers and vehicles. Specs S4, S8. Route: inline. Commit:
 - [ ] T3 Service order: reception, folio, yes/no inventory. Specs S4, S12. Route: inline. Commit:
@@ -43,3 +43,5 @@ Route evidence: backend and frontend of a slice depend on each other through the
 - L3 (2026-12-14) User: "solo su estado y define nada confligrable den temas de contenido o diseño de la pagian sobre el desarollo definiresmo un estilo propio".
 - L4 (2026-12-14) User: "si arrcana de una vez despues te sigues de corrido con lo demas". Implementation authorized for all slices.
 - L5 (2026-12-14) Environment: Docker Desktop was stopped and was started for Postgres; `make` is not installed, so the gate is a Python script and npm scripts; `mutmut` needs WSL.
+- L6 (2026-12-14) T0 done. RED observed first in both repos (backend: `ModuleNotFoundError: app.main`; frontend: test file failed to load). GREEN: backend `scripts/quality.py check` passes (ruff, mypy strict, vulture, alembic, 11 tests, 96 % coverage, openapi current); frontend `npm run check` passes (prettier, API types, tsc, oxlint, knip, 5 tests, 100 % coverage, build). Real run: `GET /api/v1/health` through the Vite proxy returned 200 and an unknown route returned a 404 problem document.
+- L7 (2026-12-14) Decisions in T0: ports 5183 (frontend) and 8030 (API) because 5173 and 8000 belong to another local project; `openapi-typescript` runs through `npx` with TypeScript 5 because the project uses TypeScript 7; vulture runs at confidence 80 (framework-read fields make 60 too noisy); no Makefile because `make` is not installed. Native review assessed both T0 ranges as high risk (CI workflow, process-spawning script); consent for the backend range is pending with the user. Next: T1.
