@@ -4,4 +4,87 @@ version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.168.1",
+    "psycopg[binary]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "pyjwt>=2.15.1",
+    "sqlalchemy>=2",
+    "uvicorn[standard]>=0.57.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "hypothesis>=6.173.3",
+    "mutmut>=3.10.0",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+    "schemathesis>=4.36.1",
+    "vulture>=2.16",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers --strict-config -p no:cacheprovider"
+filterwarnings = [
+    "error",
+    # Starlette asks for httpx2, which is not stable yet.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "PTH", "RUF", "S", "T20", "PT", "RET", "ARG", "ERA", "PL", "TRY", "DTZ", "ASYNC"]
+ignore = [
+    "S101",    # assert is how pytest works and how handlers narrow types
+    "TRY003",  # short messages in domain exceptions are fine
+    "PLR2004", # status codes and small literals in tests
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "ARG001", "ARG002", "PLR0913"]
+"scripts/**" = ["T20", "S603", "S607"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.Cookie"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app", "tests", "scripts"]
+
+[[tool.mypy.overrides]]
+module = ["schemathesis.*"]
+ignore_missing_imports = true
+
+[tool.vulture]
+# 80 skips attribute-level guesses: Pydantic fields and SQLAlchemy columns are read by the framework.
+paths = ["app", "scripts"]
+min_confidence = 80
+
+[tool.mutmut]
+# Mutation testing targets pure domain rules only; run it in WSL (it does not run on native Windows).
+paths_to_mutate = ["app/modules/"]
+tests_dir = ["tests/unit/"]

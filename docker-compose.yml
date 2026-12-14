@@ -1,0 +1,21 @@
+name: qexpress
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-qexpress}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-qexpress}
+      POSTGRES_DB: ${POSTGRES_DB:-qexpress}
+    ports:
+      - "${HOST_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5441}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-qexpress}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:

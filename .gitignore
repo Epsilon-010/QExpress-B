@@ -8,3 +8,15 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local environment
+.env
+
+# Tooling
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+mutants/
