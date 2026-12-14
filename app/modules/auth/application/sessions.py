@@ -116,6 +116,7 @@ class Login:
         now = self._clock()
         with self._uow:
             since = now - self._policy.window
+            self._attempts.lock(limits)
             if any(self._attempts.count_since(key, since) >= limit for key, limit in limits.items()):
                 raise TooManyAttemptsError
             user = self._users.find_by_email(email)

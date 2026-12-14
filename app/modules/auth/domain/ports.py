@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -36,6 +37,12 @@ class RefreshTokenRepository(Protocol):
 
 
 class LoginAttemptRepository(Protocol):
+    def lock(self, keys: Iterable[str]) -> None:
+        """Make attempts on these keys wait for each other until the transaction ends.
+
+        Counting and recording a failure must be one step, or parallel attempts all pass the count.
+        """
+
     def add(self, key: str, at: datetime) -> None: ...
 
     def count_since(self, key: str, since: datetime) -> int: ...

@@ -8,7 +8,7 @@ docker compose up -d postgres
 uv sync
 uv run alembic upgrade head
 uv run python -m app.seed --admin-email admin1@example.com --admin-name "Admin 1"
-uv run uvicorn app.main:app --factory --reload --port 8030
+uv run python -m app.serve --reload   # port 8030; never start uvicorn by hand (see app/serve.py)
 ```
 
 Before the first run, replace `JWT_SECRET` in `.env` with your own random value (the command is in

@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -61,6 +62,10 @@ class SqlAlchemyRefreshTokenRepository:
 class SqlAlchemyLoginAttemptRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def lock(self, keys: Iterable[str]) -> None:
+        for key in sorted(keys):  # one order for everybody, so two attempts cannot deadlock
+            self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
     def add(self, key: str, at: datetime) -> None:
         self._session.add(LoginAttemptModel(key=key, created_at=at))

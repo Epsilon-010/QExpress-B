@@ -5,7 +5,12 @@ from uuid import UUID, uuid4
 
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditAction
-from app.modules.users.domain.errors import LastActiveAdminError, UserHasActivityError, UserNotFoundError
+from app.modules.users.domain.errors import (
+    LastActiveAdminError,
+    OwnAccountDeleteError,
+    UserHasActivityError,
+    UserNotFoundError,
+)
 from app.modules.users.domain.ports import PasswordHasher, UserRepository
 from app.modules.users.domain.user import (
     AUDIT_ENTITY,
@@ -111,6 +116,7 @@ class UpdateUser:
         email = None if command.email is None else normalize_email(command.email)
         password_hash = None if command.password is None else self._hasher.hash(validate_password(command.password))
         with self._uow:
+            self._users.serialize_changes()
             current = self._users.get_for_update(user_id)
             if current is None:
                 raise UserNotFoundError
@@ -144,11 +150,15 @@ class DeleteUser:
 
     def __call__(self, actor_id: UUID, user_id: UUID) -> None:
         with self._uow:
+            self._users.serialize_changes()
             user = self._users.get_for_update(user_id)
             if user is None:
                 raise UserNotFoundError
             if removes_an_active_admin(user, None) and self._users.count_other_active_admins(user_id) == 0:
                 raise LastActiveAdminError
+            if actor_id == user_id:
+                # The delete is audited with the actor, who would no longer exist.
+                raise OwnAccountDeleteError
             if self._audit.has_activity(user_id):
                 raise UserHasActivityError
             self._users.delete(user_id)

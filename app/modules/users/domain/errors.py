@@ -25,5 +25,9 @@ class LastActiveAdminError(ConflictError):
     detail = "There must be at least one active admin"
 
 
+class OwnAccountDeleteError(ConflictError):
+    detail = "You cannot delete your own account"
+
+
 class UserHasActivityError(ConflictError):
     detail = "This user has recorded activity; deactivate it instead"

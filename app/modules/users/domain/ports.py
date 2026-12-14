@@ -11,6 +11,13 @@ class UserRepository(Protocol):
     def update(self, user: User) -> None:
         """Save every field of an existing user. Raises `EmailAlreadyInUseError` when the email is taken."""
 
+    def serialize_changes(self) -> None:
+        """Make user changes wait for each other until the transaction ends.
+
+        The last-admin rule reads several rows; without one common lock two requests lock them
+        in opposite order and one dies with a deadlock.
+        """
+
     def get(self, user_id: UUID) -> User | None: ...
 
     def get_for_update(self, user_id: UUID) -> User | None:

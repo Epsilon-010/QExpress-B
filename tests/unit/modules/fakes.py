@@ -1,5 +1,6 @@
 """In-memory doubles for the ports, shared by the unit tests."""
 
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
@@ -69,6 +70,11 @@ class InMemoryUsers:
     def delete(self, user_id: UUID) -> None:
         del self.rows[user_id]
 
+    serialized = 0
+
+    def serialize_changes(self) -> None:
+        self.serialized += 1
+
     def count_other_active_admins(self, user_id: UUID) -> int:
         return sum(
             1 for user in self.rows.values() if user.id != user_id and user.is_active and user.role is Role.ADMIN
@@ -131,6 +137,9 @@ class InMemoryLoginAttempts:
 
     def add(self, key: str, at: datetime) -> None:
         self.rows.append((key, at))
+
+    def lock(self, keys: Iterable[str]) -> None:
+        self.locked = [*getattr(self, "locked", []), sorted(keys)]
 
     def count_since(self, key: str, since: datetime) -> int:
         return sum(1 for row_key, at in self.rows if row_key == key and at >= since)

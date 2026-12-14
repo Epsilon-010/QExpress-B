@@ -1,7 +1,7 @@
 from datetime import UTC
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -71,6 +71,9 @@ class SqlAlchemyUserRepository:
         model.is_active = user.is_active
         model.session_version = user.session_version
         self._flush()
+
+    def serialize_changes(self) -> None:
+        self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("users:changes", 0))))
 
     def get(self, user_id: UUID) -> User | None:
         model = self._one(select(UserModel).where(UserModel.id == user_id))

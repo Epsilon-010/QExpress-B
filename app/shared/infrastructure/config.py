@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     database_url: str
     cors_origins: list[str] = []
 
+    # Where the API listens, and which reverse proxies may tell it the real client address.
+    # Empty means X-Forwarded-For is ignored: otherwise any client could fake its address
+    # and dodge the per-client login limit.
+    api_host: str = "127.0.0.1"
+    api_port: int = 8030
+    trusted_proxy_ips: list[str] = []
+
     # Sessions. The secret signs the access tokens: whoever knows it can impersonate any user.
     jwt_secret: SecretStr = Field(min_length=32)
     cookie_secure: bool = True
