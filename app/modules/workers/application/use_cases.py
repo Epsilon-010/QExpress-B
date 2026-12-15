@@ -129,6 +129,5 @@ class WorkerLookup:
         return worker
 
     def find_many(self, worker_ids: Collection[UUID]) -> list[Worker]:
-        """The workers with those ids, active or not. A workshop has few: they are read one by one."""
-        found = (self._workers.get(worker_id) for worker_id in set(worker_ids))
-        return [worker for worker in found if worker is not None]
+        """The workers with those ids, active or not, in no particular order."""
+        return self._workers.get_many(worker_ids)

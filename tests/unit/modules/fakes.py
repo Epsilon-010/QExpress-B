@@ -191,6 +191,9 @@ class InMemoryWorkers:
         self.locked.append(worker_id)
         return self.rows.get(worker_id)
 
+    def get_many(self, worker_ids: Collection[UUID]) -> list[Worker]:
+        return [self.rows[worker_id] for worker_id in set(worker_ids) if worker_id in self.rows]
+
     def list_all(self, active: bool | None = None) -> list[Worker]:
         workers = [worker for worker in self.rows.values() if active is None or worker.is_active is active]
         return sorted(workers, key=lambda worker: worker.name.lower())

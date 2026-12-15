@@ -21,6 +21,18 @@ def test_a_stored_worker_round_trips(session: Session) -> None:
     assert worker.created_at.utcoffset() is not None
 
 
+def test_several_workers_are_read_at_once_active_or_not(session: Session) -> None:
+    workers = SqlAlchemyWorkerRepository(session)
+    first = store_worker(session, "Worker 1")
+    inactive = store_worker(session, "Worker 2", is_active=False)
+    store_worker(session, "Worker 3")
+
+    found = workers.get_many([first.id, inactive.id, uuid4()])
+
+    assert sorted(found, key=lambda worker: worker.name) == [first, inactive]
+    assert workers.get_many([]) == []
+
+
 def test_an_update_saves_every_field_of_the_worker(session: Session) -> None:
     workers = SqlAlchemyWorkerRepository(session)
     worker = store_worker(session, phone="5551234567", specialty="Brakes")

@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import UTC
 from uuid import UUID
 
@@ -56,6 +57,14 @@ class SqlAlchemyWorkerRepository:
     def get_for_update(self, worker_id: UUID) -> Worker | None:
         model = self._one(select(WorkerModel).where(WorkerModel.id == worker_id).with_for_update())
         return _to_domain(model) if model else None
+
+    def get_many(self, worker_ids: Collection[UUID]) -> list[Worker]:
+        if not worker_ids:
+            return []
+        statement = select(WorkerModel).where(WorkerModel.id.in_(worker_ids))
+        return [
+            _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
+        ]
 
     def list_all(self, active: bool | None = None) -> list[Worker]:
         statement = select(WorkerModel).order_by(func.lower(WorkerModel.name), WorkerModel.id)
