@@ -17,6 +17,7 @@ from app.modules.auth.infrastructure.dependencies import (
 )
 from app.modules.users.domain.user import MAX_PASSWORD_LENGTH
 from app.modules.users.infrastructure.schemas import Email, UserOut
+from app.shared.infrastructure.http.client import client_ip
 from app.shared.infrastructure.http.problems import domain_error_response, problem_responses
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -32,10 +33,6 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
-
-
 @router.post("/login", responses=problem_responses(401, 429))
 def login(
     body: LoginIn,
@@ -44,7 +41,7 @@ def login(
     settings: SettingsDep,
     use_case: Annotated[Login, Depends(get_login)],
 ) -> UserOut:
-    session = use_case(email=body.email, password=body.password, client_ip=_client_ip(request))
+    session = use_case(email=body.email, password=body.password, client_ip=client_ip(request))
     set_session_cookies(response, session, secure=settings.cookie_secure)
     return UserOut.from_domain(session.user)
 

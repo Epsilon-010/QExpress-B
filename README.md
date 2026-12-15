@@ -167,6 +167,18 @@ wait for each other. An unknown order answers 404.
   Any order takes one, closed ones included. The address starts with `PUBLIC_APP_URL`. The audit
   entry says when the link was generated, never the token.
 
+## Public tracking
+
+`GET /api/v1/tracking/{token}` is the only route that shows an order without a session. It is read
+only and answers the folio, the status, the dates, the vehicle (brand, model, color, plates), the
+work with its status, the damage marks without their notes and the timeline without its notes. It
+never carries prices, payments, notes, ids or names of people: its schema has no field for them.
+
+An unknown, malformed or replaced token gets the same 404. Thirty failures from one address within
+15 minutes block that address (429) until they fall out of the window; opening a valid link never
+counts. Behind a reverse proxy set `TRUSTED_PROXY_IPS`, or every visitor shares one address. The
+token travels in the path, so keep access logs private.
+
 ## Commands
 
 | Task | Command |
