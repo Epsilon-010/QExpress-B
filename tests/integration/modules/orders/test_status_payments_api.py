@@ -429,6 +429,7 @@ def test_an_order_closed_through_its_status_still_refuses_every_edit_of_its_deta
     labor = {"kind": "labor", "description": "Change the brake pads", "unit_price_cents": 45_000}
     mark = _ok(admin_client.post(f"{path}/damage-marks", json=dent), 201)
     item = _ok(admin_client.post(f"{path}/work-items", json=labor), 201)
+    item = _ok(admin_client.post(f"{path}/work-items/{item['id']}/status", json={"status": "done"}))
     closed = _reach(admin_client, order["id"], status)
     snapshot = _snapshot(session)
 
@@ -441,7 +442,7 @@ def test_an_order_closed_through_its_status_still_refuses_every_edit_of_its_deta
         admin_client.delete(f"{path}/damage-marks/{mark['id']}"),
         admin_client.post(f"{path}/work-items", json=labor),
         admin_client.patch(f"{path}/work-items/{item['id']}", json={"quantity": 2}),
-        admin_client.post(f"{path}/work-items/{item['id']}/status", json={"status": "done"}),
+        admin_client.post(f"{path}/work-items/{item['id']}/status", json={"status": "in_progress"}),
     ]
 
     assert all(_refused(response, CLOSED) for response in responses)

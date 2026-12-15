@@ -177,8 +177,9 @@ class OrderUpdate(Input):
 class OrderStatusChange(Input):
     """Among `received`, `diagnosing`, `awaiting_approval`, `in_progress` and `finished` an order
     moves to any other of them, forward or back. `delivered` is reached only from `finished` or
-    `notified`, and `notified` only by recording a notice, never here. An order that is not
-    delivered is cancelled with a `note`, which is the reason. `delivered` and `cancelled` are final.
+    `notified`, once no work item is `pending` or `in_progress` (409), and `notified` only by
+    recording a notice, never here. An order that is not delivered is cancelled with a `note`,
+    which is the reason. `delivered` and `cancelled` are final.
 
     Any move may carry a `note`. A move that is not allowed and a cancellation without note are a 409.
     """
@@ -433,11 +434,11 @@ class WorkItemUpdate(Input):
 
 
 class WorkItemStatusChange(Input):
-    """Work moves forward only: `pending` to `in_progress` to `done`, or `pending` straight to `done`.
+    """Work moves forward: `pending` to `in_progress` to `done`, or `pending` straight to `done`.
 
-    A `pending` or `in_progress` item is cancelled with a `reason`, which only a cancellation takes.
-    `done` and `cancelled` are final. A move that is not allowed, a cancellation without reason and
-    a reason without cancellation are a 409.
+    A `done` item is reopened by moving it back to `in_progress`. Any item that is not cancelled is
+    cancelled with a `reason`, which only a cancellation takes; `cancelled` is final. A move that is
+    not allowed, a cancellation without reason and a reason without cancellation are a 409.
     """
 
     status: WorkStatus

@@ -117,6 +117,10 @@ class WorkStatusChangeNotAllowedError(ConflictError):
     detail = "That status change is not allowed"
 
 
+class UnfinishedWorkError(ConflictError):
+    detail = "An order with unfinished work cannot be delivered"
+
+
 class CancelReasonRequiredError(ConflictError):
     """A conflict, not an invalid value: the request is well formed and wrong only for that status."""
 

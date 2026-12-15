@@ -600,8 +600,10 @@ def test_a_finished_or_cancelled_item_cannot_be_edited(
     assert len(audit_rows(session)) == entries
 
 
-@pytest.mark.parametrize("move", [("pending", "in_progress"), ("pending", "done"), ("in_progress", "done")])
-def test_work_moves_forward_and_the_move_is_audited_as_a_status_change(
+@pytest.mark.parametrize(
+    "move", [("pending", "in_progress"), ("pending", "done"), ("in_progress", "done"), ("done", "in_progress")]
+)
+def test_work_moves_forward_or_is_reopened_and_the_move_is_audited_as_a_status_change(
     admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session, move: tuple[str, str]
 ) -> None:
     start, end = move
@@ -619,8 +621,8 @@ def test_work_moves_forward_and_the_move_is_audited_as_a_status_change(
     assert entry.changes == {"status": {"before": start, "after": end}}
 
 
-@pytest.mark.parametrize("start", ["pending", "in_progress"])
-def test_work_that_is_not_finished_is_cancelled_with_a_reason_that_is_stored_and_audited(
+@pytest.mark.parametrize("start", ["pending", "in_progress", "done"])
+def test_work_that_is_not_cancelled_is_cancelled_with_a_reason_that_is_stored_and_audited(
     admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session, start: str
 ) -> None:
     order = _order(admin_client, vehicle)
@@ -648,10 +650,9 @@ REFUSED_MOVES: list[tuple[str, dict[str, object], str]] = [
     ("in_progress", {"status": "pending"}, NOT_ALLOWED),
     ("in_progress", {"status": "in_progress"}, NOT_ALLOWED),
     ("done", {"status": "pending"}, NOT_ALLOWED),
-    ("done", {"status": "in_progress"}, NOT_ALLOWED),
     ("done", {"status": "done"}, NOT_ALLOWED),
-    ("done", {"status": "cancelled", "reason": WHY}, NOT_ALLOWED),
-    ("done", {"status": "cancelled"}, NOT_ALLOWED),
+    ("done", {"status": "cancelled"}, NEEDS_REASON),
+    ("done", {"status": "in_progress", "reason": WHY}, ONLY_TO_CANCEL),
     ("cancelled", {"status": "pending"}, NOT_ALLOWED),
     ("cancelled", {"status": "in_progress"}, NOT_ALLOWED),
     ("cancelled", {"status": "done"}, NOT_ALLOWED),
@@ -861,3 +862,26 @@ def test_work_is_never_deleted_nor_listed_or_replaced_on_its_own(
     assert [response.status_code for response in responses] == [405] * 7
     assert _stored_items(session) == [_as_stored(item)]
     assert admin_client.get(f"{ORDERS}/{order['id']}").json()["work_items"] == [item]
+
+
+@pytest.mark.parametrize("status", ["pending", "in_progress"])
+def test_an_order_with_unfinished_work_is_not_delivered(
+    admin_client: TestClient, vehicle: Vehicle, session: Session, status: str
+) -> None:
+    order = _order(admin_client, vehicle)
+    path = f"{ORDERS}/{order['id']}/status"
+    _in_status(admin_client, order["id"], "done")
+    _in_status(admin_client, order["id"], "cancelled")
+    item = _in_status(admin_client, order["id"], status)
+    finished = admin_client.post(path, json={"status": "finished"}).json()
+    entries = len(audit_rows(session))
+
+    refused = admin_client.post(path, json={"status": "delivered"})
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == problem(409, "Conflict", "An order with unfinished work cannot be delivered")
+    assert admin_client.get(f"{ORDERS}/{order['id']}").json() == finished
+    assert len(audit_rows(session)) == entries
+    # Finished or cancelled, the work is over and the vehicle can leave.
+    _move(admin_client, order["id"], item["id"], "done")
+    assert admin_client.post(path, json={"status": "delivered"}).json()["status"] == "delivered"

@@ -210,7 +210,7 @@ def change_work_item_status(
     actor: Actor,
     use_case: Annotated[ChangeWorkItemStatus, Depends(get_change_work_item_status)],
 ) -> WorkItemOut:
-    """Move a work item forward, or cancel it with a reason. `done` and `cancelled` are final."""
+    """Move a work item forward, reopen a `done` one, or cancel it with a reason. `cancelled` is final."""
     return WorkItemOut.from_domain(use_case(actor.id, order_id, item_id, body.status, body.reason))
 
 

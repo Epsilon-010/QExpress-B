@@ -90,6 +90,7 @@ from app.modules.orders.domain.work import (
     WorkStatus,
     WorkTotals,
     ensure_room_for_another_work_item,
+    ensure_work_is_over,
     normalize_quantity,
     normalize_unit_price,
     normalize_work_description,
@@ -764,7 +765,7 @@ class UpdateWorkItem:
 
 
 class ChangeWorkItemStatus:
-    """Moves a work item forward, or cancels it with a reason. Nothing is deleted."""
+    """Moves a work item forward, reopens a finished one, or cancels it with a reason. Nothing is deleted."""
 
     def __init__(self, uow: UnitOfWork, orders: OrderRepository, workers: WorkerDirectory, audit: AuditTrail) -> None:
         self._uow = uow
@@ -855,6 +856,8 @@ class ChangeOrderStatus:
             current = _order_for_update(self._orders, order_id)
             now = self._clock()
             moved = current.moved_to(status, now)
+            if moved.status is OrderStatus.DELIVERED:
+                ensure_work_is_over(self._orders.work_items(order_id))
             _store_move(
                 self._orders,
                 self._audit,

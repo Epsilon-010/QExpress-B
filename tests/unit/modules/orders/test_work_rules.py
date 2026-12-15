@@ -114,16 +114,16 @@ def test_the_total_of_an_item_is_its_quantity_times_its_unit_price() -> None:
 
 @pytest.mark.parametrize(
     ("start", "end"),
-    [(PENDING, IN_PROGRESS), (PENDING, DONE), (IN_PROGRESS, DONE)],
+    [(PENDING, IN_PROGRESS), (PENDING, DONE), (IN_PROGRESS, DONE), (DONE, IN_PROGRESS)],
 )
-def test_an_item_moves_forward_and_keeps_everything_else(start: WorkStatus, end: WorkStatus) -> None:
+def test_an_item_moves_forward_or_is_reopened_and_keeps_everything_else(start: WorkStatus, end: WorkStatus) -> None:
     item = _in_status(start)
 
     assert item.moved_to(end, None) == replace(item, status=end)
 
 
-@pytest.mark.parametrize("start", [PENDING, IN_PROGRESS])
-def test_an_item_that_is_not_finished_is_cancelled_with_a_reason(start: WorkStatus) -> None:
+@pytest.mark.parametrize("start", [PENDING, IN_PROGRESS, DONE])
+def test_an_item_that_is_not_cancelled_is_cancelled_with_a_reason(start: WorkStatus) -> None:
     item = _in_status(start)
 
     cancelled = item.moved_to(CANCELLED, "  No longer wanted ")
@@ -138,9 +138,7 @@ def test_an_item_that_is_not_finished_is_cancelled_with_a_reason(start: WorkStat
         (IN_PROGRESS, IN_PROGRESS),
         (IN_PROGRESS, PENDING),
         (DONE, PENDING),
-        (DONE, IN_PROGRESS),
         (DONE, DONE),
-        (DONE, CANCELLED),
         (CANCELLED, PENDING),
         (CANCELLED, IN_PROGRESS),
         (CANCELLED, DONE),
@@ -157,7 +155,7 @@ def test_any_other_move_is_refused_with_or_without_a_reason(start: WorkStatus, e
 
 def test_the_moves_tested_are_every_pair_of_statuses() -> None:
     allowed = {(PENDING, IN_PROGRESS), (PENDING, DONE), (IN_PROGRESS, DONE), (PENDING, CANCELLED)}
-    allowed.add((IN_PROGRESS, CANCELLED))
+    allowed |= {(IN_PROGRESS, CANCELLED), (DONE, IN_PROGRESS), (DONE, CANCELLED)}
 
     for start in WorkStatus:
         for end in WorkStatus:

@@ -118,12 +118,12 @@ removed, and what it was stays in the audit trail.
   `unit_price_cents` and `worker_id`. A missing field is left as it is, and so is a `null` one,
   except `worker_id`: `null` takes the worker off the item. A `done` or `cancelled` item cannot be
   edited (409).
-- `POST /orders/{id}/work-items/{item_id}/status` takes `{"status", "reason"}`. Work moves forward
-  only: `pending` to `in_progress` to `done`, or `pending` straight to `done`. A `pending` or
-  `in_progress` item is cancelled with a `reason` (300 characters, kept in `cancel_reason`); only a
-  cancellation takes one. `done` and `cancelled` are final. A move that is not allowed, a
-  cancellation without reason and a reason without cancellation answer 409. There is no route to
-  delete a work item.
+- `POST /orders/{id}/work-items/{item_id}/status` takes `{"status", "reason"}`. Work moves forward:
+  `pending` to `in_progress` to `done`, or `pending` straight to `done`. A `done` item is reopened by
+  moving it back to `in_progress`. Any item that is not cancelled is cancelled with a `reason` (300
+  characters, kept in `cancel_reason`); only a cancellation takes one. `cancelled` is final. A move
+  that is not allowed, a cancellation without reason and a reason without cancellation answer 409.
+  There is no route to delete a work item.
 - `totals` holds the three totals of the paper form in cents: `parts_cents` (Ref.), `labor_cents`
   (M.O.) and `outsourced_cents` (T.O.T.), plus their sum `total_cents`. They add the items of each
   kind, are computed on every read and never stored; cancelled items do not count.
@@ -140,7 +140,8 @@ wait for each other. An unknown order answers 404.
 - `POST /orders/{id}/status` takes `{"status", "note"}`. Among `received`, `diagnosing`,
   `awaiting_approval`, `in_progress` and `finished` an order moves to any other of them, forward or
   back. `delivered` is reached only from `finished` or `notified` and dates `delivered_at` with the
-  clock. An order that is not delivered is cancelled with a `note`, which is the reason.
+  clock; an order with a `pending` or `in_progress` work item is not delivered (409). An order that
+  is not delivered is cancelled with a `note`, which is the reason.
   `delivered` and `cancelled` are final, and `notified` is never asked for here. The same status
   and any other move answer 409 ("That status change is not allowed"); a cancellation without note
   answers 409 ("A reason is needed to cancel"). `note` is optional on the other moves (300
