@@ -17,7 +17,8 @@ _WEB_ADDRESS = re.compile(r"https?://[^/\s?#]+(/[^\s?#]*)?")
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    environment: Literal["development", "test", "production"] = "development"
+    # Production unless told otherwise: a forgotten variable must not turn its checks off.
+    environment: Literal["development", "test", "production"] = "production"
     database_url: str
     cors_origins: list[str] = []
 
@@ -36,8 +37,13 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     access_token_minutes: int = Field(default=15, gt=0)
     login_max_failures_per_client: int = Field(default=5, gt=0)
+    # Across every email, so one address cannot try a common password on many accounts.
+    login_max_failures_per_address: int = Field(default=30, gt=0)
     login_max_failures_per_account: int = Field(default=50, gt=0)
     login_window_minutes: int = Field(default=15, gt=0)
+
+    # Every route, per client address. The whole office may share one, so it leaves plenty of room.
+    requests_per_minute: int = Field(default=600, gt=0)
 
     @field_validator("cors_origins")
     @classmethod
@@ -58,6 +64,12 @@ class Settings(BaseSettings):
     def _production_has_its_own_secret(self) -> Self:
         if self.environment == "production" and self.jwt_secret.get_secret_value() == PLACEHOLDER_JWT_SECRET:
             raise ValueError("JWT_SECRET must be replaced with a random value in production")
+        return self
+
+    @model_validator(mode="after")
+    def _production_cookies_need_https(self) -> Self:
+        if self.environment == "production" and not self.cookie_secure:
+            raise ValueError("COOKIE_SECURE must be true in production")
         return self
 
     @model_validator(mode="after")

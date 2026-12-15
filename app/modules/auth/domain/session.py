@@ -14,9 +14,12 @@ _REFRESH_LIFETIMES = {Role.ADMIN: timedelta(days=7), Role.STAFF: timedelta(hours
 
 @dataclass(frozen=True)
 class AccessClaims:
+    """`session_id` is the family of the refresh token the access token was issued with."""
+
     user_id: UUID
     role: Role
     session_version: int
+    session_id: UUID
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,7 @@ class RefreshToken:
 class LoginPolicy:
     max_failures_per_client: int
     max_failures_per_account: int
+    max_failures_per_address: int
     window: timedelta
 
 
@@ -54,6 +58,10 @@ def refresh_lifetime(role: Role) -> timedelta:
 
 def client_key(client_ip: str, email: str) -> str:
     return f"client:{client_ip}:{email}"
+
+
+def address_key(client_ip: str) -> str:
+    return f"address:{client_ip}"
 
 
 def account_key(email: str) -> str:

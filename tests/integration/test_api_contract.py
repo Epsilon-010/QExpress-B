@@ -18,16 +18,18 @@ from app.main import create_app
 from app.modules.auth.domain.session import AccessClaims
 from app.modules.auth.infrastructure.cookies import ACCESS_COOKIE
 from app.modules.auth.infrastructure.jwt_codec import JwtAccessTokenCodec
+from app.modules.auth.infrastructure.models import RefreshTokenModel
 from app.modules.users.domain.user import Role
 from app.modules.users.infrastructure.models import UserModel
 from app.shared.domain.clock import utc_now
 from app.shared.infrastructure.config import get_settings
 from app.shared.infrastructure.database import get_session
 
-_app = create_app(get_settings())
+_app = create_app(get_settings().model_copy(update={"environment": "test", "requests_per_minute": 1_000_000}))
 schema = schemathesis.openapi.from_asgi("/openapi.json", _app)
 
 ADMIN_ID = UUID("5b8f5a3e-7d0c-4c5e-9a55-0d2f3c1b7e10")
+SESSION_ID = UUID("0c2f9d5e-3b1a-4f6d-8e77-6a1b2c3d4e5f")
 
 
 def _admin_access_token(session: Session) -> str:
@@ -39,8 +41,21 @@ def _admin_access_token(session: Session) -> str:
         )
         .on_conflict_do_nothing()
     )
+    # The access token only works while the session it belongs to is open.
+    session.execute(
+        insert(RefreshTokenModel)
+        .values(
+            id=SESSION_ID,
+            user_id=ADMIN_ID,
+            family_id=SESSION_ID,
+            token_hash="not-a-hash",
+            session_version=1,
+            expires_at=utc_now() + timedelta(days=1),
+        )
+        .on_conflict_do_nothing()
+    )
     session.commit()
-    claims = AccessClaims(user_id=ADMIN_ID, role=Role.ADMIN, session_version=1)
+    claims = AccessClaims(user_id=ADMIN_ID, role=Role.ADMIN, session_version=1, session_id=SESSION_ID)
     codec = JwtAccessTokenCodec(get_settings().jwt_secret.get_secret_value())
     return codec.encode(claims, utc_now() + timedelta(minutes=5))
 

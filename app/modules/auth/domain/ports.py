@@ -35,6 +35,12 @@ class RefreshTokenRepository(Protocol):
 
     def revoke_family(self, family_id: UUID, at: datetime) -> None: ...
 
+    def is_family_open(self, family_id: UUID) -> bool:
+        """Whether the session exists and was not closed by a logout or a reused token."""
+
+    def delete_expired(self, now: datetime) -> None:
+        """Forget tokens nobody can use any more, so the table does not grow forever."""
+
 
 class LoginAttemptRepository(Protocol):
     def lock(self, keys: Iterable[str]) -> None:

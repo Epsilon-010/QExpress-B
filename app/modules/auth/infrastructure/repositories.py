@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.auth.domain.session import RefreshToken
@@ -56,6 +56,17 @@ class SqlAlchemyRefreshTokenRepository:
             update(RefreshTokenModel)
             .where(RefreshTokenModel.family_id == family_id, RefreshTokenModel.revoked_at.is_(None))
             .values(revoked_at=at)
+        )
+
+    def is_family_open(self, family_id: UUID) -> bool:
+        is_open = exists().where(RefreshTokenModel.family_id == family_id, RefreshTokenModel.revoked_at.is_(None))
+        return bool(self._session.scalar(select(is_open)))
+
+    def delete_expired(self, now: datetime) -> None:
+        # Two logins can clean up at once: each skips the rows the other is deleting, so neither waits.
+        expired = select(RefreshTokenModel.id).where(RefreshTokenModel.expires_at <= now)
+        self._session.execute(
+            delete(RefreshTokenModel).where(RefreshTokenModel.id.in_(expired.with_for_update(skip_locked=True)))
         )
 
 

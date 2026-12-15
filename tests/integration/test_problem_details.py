@@ -117,9 +117,15 @@ def test_an_unhandled_error_is_a_500_problem_without_internal_details() -> None:
     assert "secret" not in response.text
 
 
-def test_environment_defaults_to_development_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_environment_defaults_to_production_when_nothing_sets_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ENVIRONMENT", raising=False)
 
-    settings = Settings(_env_file=None, database_url="postgresql+psycopg://u:p@127.0.0.1/db", jwt_secret="s" * 32)
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql+psycopg://u:p@127.0.0.1/db",
+        jwt_secret="s" * 32,
+        public_app_url="https://example.com",
+        cookie_secure=True,
+    )
 
-    assert settings.environment == "development"
+    assert settings.environment == "production"

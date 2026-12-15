@@ -36,7 +36,9 @@ from tests.unit.modules.fakes import (
 PASSWORD = "correct-horse-1"
 EMAIL = "admin1@example.com"
 CLIENT = "203.0.113.5"
-POLICY = LoginPolicy(max_failures_per_client=5, max_failures_per_account=8, window=timedelta(minutes=15))
+POLICY = LoginPolicy(
+    max_failures_per_client=5, max_failures_per_account=8, max_failures_per_address=12, window=timedelta(minutes=15)
+)
 ACCESS_LIFETIME = timedelta(minutes=15)
 
 
@@ -86,7 +88,7 @@ class World:
         Logout(self.uow, self.tokens, self.clock)(token)
 
     def authenticate(self, token: str | None) -> User:
-        return Authenticate(UserLookup(self.users), self.codec)(token)
+        return Authenticate(UserLookup(self.users), self.tokens, self.codec)(token)
 
 
 def test_a_login_issues_an_access_token_and_a_hashed_refresh_token() -> None:
@@ -96,7 +98,8 @@ def test_a_login_issues_an_access_token_and_a_hashed_refresh_token() -> None:
 
     assert session.user == world.user
     claims, expires_at = world.codec.issued[session.access_token]
-    assert claims == AccessClaims(user_id=world.user.id, role=Role.ADMIN, session_version=1)
+    [family] = {token.family_id for token in world.tokens.rows.values()}
+    assert claims == AccessClaims(user_id=world.user.id, role=Role.ADMIN, session_version=1, session_id=family)
     assert expires_at == world.clock.now + ACCESS_LIFETIME
     assert session.access_max_age == 15 * 60
     assert session.refresh_max_age == 7 * 24 * 3600
@@ -142,6 +145,7 @@ def test_every_failed_login_gets_the_same_answer_and_is_counted(email: str, pass
     assert world.attempts.rows == [
         (f"client:{CLIENT}:{email}", world.clock.now),
         (f"account:{email}", world.clock.now),
+        (f"address:{CLIENT}", world.clock.now),
     ]
     assert world.uow.commits == 1
 
@@ -180,7 +184,7 @@ def test_four_failures_do_not_limit_a_client_and_successes_are_never_counted() -
     for _ in range(3):
         world.login()
 
-    assert len(world.attempts.rows) == 8
+    assert len(world.attempts.rows) == 12
 
 
 def test_failures_older_than_the_window_no_longer_count() -> None:
@@ -201,7 +205,7 @@ def test_attempts_older_than_the_window_are_deleted_on_the_next_login() -> None:
     for _ in range(3):
         with pytest.raises(InvalidCredentialsError):
             world.login(password="wrong-password")
-    assert len(world.attempts.rows) == 6  # one per key: client and account
+    assert len(world.attempts.rows) == 9  # one per key: client, account and address
 
     world.clock.advance(timedelta(minutes=15, seconds=1))
     world.login()
@@ -338,3 +342,35 @@ def test_refresh_tokens_are_long_random_values() -> None:
 
     assert first != second
     assert len(first) >= 64
+
+
+def test_one_address_cannot_spread_its_failures_over_many_accounts() -> None:
+    world = World()
+    for number in range(12):
+        with pytest.raises(InvalidCredentialsError):
+            world.login(email=f"guest{number}@example.com", password="wrong-password")
+
+    with pytest.raises(TooManyAttemptsError):
+        world.login()
+    assert world.login(client="198.51.100.7").user == world.user
+
+
+def test_logout_closes_the_access_token_of_that_session_only() -> None:
+    world = World()
+    closed, other = world.login(), world.login()
+
+    world.logout(closed.refresh_token)
+
+    with pytest.raises(NotAuthenticatedError):
+        world.authenticate(closed.access_token)
+    assert world.authenticate(other.access_token) == world.user
+
+
+def test_a_login_forgets_the_expired_sessions() -> None:
+    world = World()
+    world.login()
+    world.clock.advance(timedelta(days=7))
+
+    world.login()
+
+    assert len(world.tokens.rows) == 1
