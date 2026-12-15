@@ -516,11 +516,11 @@ def test_notifying_a_finished_order_stores_the_notice_moves_it_to_notified_and_a
 
 
 def test_a_notified_order_takes_more_notices_oldest_first_without_another_step_of_the_timeline(
-    admin_client: TestClient, vehicle: Vehicle, session: Session, clock: FixedClock
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session, clock: FixedClock
 ) -> None:
     with_phone, without_phone = (
         _order(admin_client, vehicle, notify_phone="555 000 1111"),
-        _order(admin_client, vehicle),
+        _order(admin_client, spare_vehicle),
     )
     for order in (with_phone, without_phone):
         _reach(admin_client, order["id"], "finished")
@@ -634,9 +634,9 @@ def test_an_invalid_notice_is_a_422_and_stores_nothing(
 
 
 def test_an_order_holds_at_most_fifty_notices(
-    admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session
+    admin_client: TestClient, admin: User, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    full, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    full, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     for order in (full, other):
         _reach(admin_client, order["id"], "finished")
     _fill_notices(session, full["id"], admin.id, MAX_NOTIFICATIONS - 1)
@@ -846,9 +846,9 @@ def test_payments_are_taken_in_every_status_but_cancelled_and_never_dated_in_the
 
 
 def test_an_order_holds_at_most_one_hundred_payments_cancelled_ones_included(
-    admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session
+    admin_client: TestClient, admin: User, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    full, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    full, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     _fill_payments(session, full["id"], admin.id, MAX_PAYMENTS - 1)
 
     last = _ok(_pay(admin_client, full["id"]), 201)
@@ -911,9 +911,9 @@ def test_a_payment_is_cancelled_with_a_reason_in_any_status_and_nothing_is_delet
 
 
 def test_a_payment_is_cancelled_once_only_in_its_own_order_and_never_deleted(
-    admin_client: TestClient, vehicle: Vehicle, session: Session
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     payment = _ok(_pay(admin_client, order["id"]), 201)["payments"][0]
     path = f"{ORDERS}/{order['id']}/payments/{payment['id']}"
     done = _ok(_cancel(admin_client, order["id"], payment["id"]))
@@ -984,10 +984,10 @@ def test_the_balance_adds_work_and_storage_and_takes_off_the_payments_that_stand
 
 
 def test_the_payment_method_of_the_form_is_stored_changed_and_cleared_like_the_fuel_level(
-    admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session
+    admin_client: TestClient, admin: User, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
     created = _order(admin_client, vehicle, payment_method="card")
-    blank = _order(admin_client, vehicle, payment_method="")
+    blank = _order(admin_client, spare_vehicle, payment_method="")
     path = f"{ORDERS}/{created['id']}"
 
     changed = _ok(admin_client.patch(path, json={"payment_method": "transfer"}))

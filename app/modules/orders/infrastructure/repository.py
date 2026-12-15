@@ -2,7 +2,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, case, delete, false, func, or_, select
+from sqlalchemy import ColumnElement, Select, case, delete, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,14 @@ from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError, PaymentRequestReusedError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
 from app.modules.orders.domain.notification import NotificationChannel, OrderNotification
-from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.domain.order import (
+    CLOSED_STATUSES,
+    FuelLevel,
+    OrderQuery,
+    OrderStatus,
+    ServiceOrder,
+    StatusChange,
+)
 from app.modules.orders.domain.payment import Payment, PaymentMethod
 from app.modules.orders.domain.tracking import TrackingLink
 from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
@@ -262,6 +269,10 @@ class SqlAlchemyOrderRepository:
     def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
         model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order_id).with_for_update())
         return _to_order(model) if model else None
+
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        is_open = ServiceOrderModel.status.not_in([status.value for status in CLOSED_STATUSES])
+        return bool(self._session.scalar(select(exists().where(ServiceOrderModel.vehicle_id == vehicle_id, is_open))))
 
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         conditions = _conditions(query)

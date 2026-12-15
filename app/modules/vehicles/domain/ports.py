@@ -35,3 +35,10 @@ class CustomerDirectory(Protocol):
 
     def ensure_exists(self, customer_id: UUID) -> None:
         """Raise the customers module's not-found error when there is no such customer."""
+
+
+class OpenOrders(Protocol):
+    """What the vehicles module needs from the orders module."""
+
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        """Whether the vehicle is in the workshop: it has an order neither delivered nor cancelled."""

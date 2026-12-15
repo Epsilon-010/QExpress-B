@@ -149,6 +149,10 @@ class VehicleOfAnotherCustomerError(ConflictError):
     detail = "The vehicle does not belong to that customer"
 
 
+class VehicleAlreadyReceivedError(ConflictError):
+    detail = "That vehicle already has an open order"
+
+
 class FolioAlreadyTakenError(ConflictError):
     detail = "That folio number was just taken; try again"
 

@@ -243,9 +243,9 @@ def test_an_admin_adds_work_and_the_item_and_its_audit_entry_are_stored(
 
 
 def test_work_takes_one_as_quantity_no_worker_and_the_next_position_of_its_order(
-    admin_client: TestClient, vehicle: Vehicle
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle
 ) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
 
     first = _add(admin_client, order["id"])
     elsewhere = _add(admin_client, other["id"])
@@ -294,9 +294,9 @@ def test_a_whole_number_written_with_decimals_is_read_as_the_whole_number_it_is(
 
 
 def test_an_order_is_read_with_its_work_by_position_and_the_three_totals_of_the_form(
-    admin_client: TestClient, vehicle: Vehicle, session: Session
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     worker = store_worker(session)
     without_work = admin_client.get(f"{ORDERS}/{order['id']}").json()
 
@@ -718,9 +718,9 @@ def test_an_invalid_status_change_is_a_422_and_leaves_the_item_as_it_was(
 
 
 def test_an_order_holds_at_most_two_hundred_work_items(
-    admin_client: TestClient, vehicle: Vehicle, session: Session
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    full, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    full, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     _fill(session, full["id"], MAX_WORK_ITEMS - 1)
 
     last = admin_client.post(_items(full["id"]), json=LABOR)
@@ -802,19 +802,22 @@ def test_the_work_of_a_delivered_or_cancelled_order_cannot_be_changed(
         assert response.status_code == 409, response.text
         assert response.headers["content-type"] == "application/problem+json"
         assert response.json() == problem(409, "Conflict", CLOSED)
-    # The work of a closed order is still read, with its totals.
+    # The work of a closed order is still read, with its totals; a cancelled one charges nothing.
+    owed = {"work_cents": 45_000, "charged_cents": 45_000, "due_cents": 45_000} if status == "delivered" else {}
     assert admin_client.get(f"{ORDERS}/{order['id']}").json() == order | {
         "status": status,
         "work_items": [item],
         "totals": NO_TOTALS | {"labor_cents": 45_000, "total_cents": 45_000},
-        "balance": NO_BALANCE | {"work_cents": 45_000, "charged_cents": 45_000, "due_cents": 45_000},
+        "balance": NO_BALANCE | owed,
     }
     assert _stored_items(session) == [_as_stored(item)]
     assert len(audit_rows(session)) == 2
 
 
-def test_an_unknown_order_or_item_is_a_404(admin_client: TestClient, vehicle: Vehicle, session: Session) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+def test_an_unknown_order_or_item_is_a_404(
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
+) -> None:
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     item = _add(admin_client, order["id"])
     unknown_order = _items(uuid4())
 

@@ -27,6 +27,7 @@ from app.modules.orders.domain.errors import (
     NotificationNotFoundError,
     OrderNotFoundError,
     PaymentNotFoundError,
+    VehicleAlreadyReceivedError,
     VehicleOfAnotherCustomerError,
     WorkItemNotFoundError,
 )
@@ -367,13 +368,21 @@ class CreateOrder:
         self._audit = audit
         self._clock = clock
 
-    def _ensure_vehicle_of(self, customer_id: UUID, vehicle_id: UUID) -> None:
+    def _ensure_can_be_received(self, customer_id: UUID, vehicle_id: UUID) -> None:
+        """The vehicle is the customer's and is not in the workshop already.
+
+        Its row stays locked until the order is stored, so a change of owner and another order for it
+        wait and then see this one. The vehicle is always locked before the folio, and nobody who
+        holds the folio or a customer asks for a vehicle: no two requests can wait for each other.
+        """
         self._customers.ensure_exists(customer_id)
-        vehicle = self._vehicles.find(vehicle_id)
+        vehicle = self._vehicles.find_for_update(vehicle_id)
         if vehicle is None:
             raise VehicleNotFoundError
         if vehicle.customer_id != customer_id:
             raise VehicleOfAnotherCustomerError
+        if self._orders.has_open_order(vehicle_id):
+            raise VehicleAlreadyReceivedError
 
     def __call__(self, actor_id: UUID, command: CreateOrderCommand) -> OrderDetail:
         """Receive a vehicle: the signed-in user is the advisor and the order starts as received."""
@@ -399,7 +408,7 @@ class CreateOrder:
             created_at=now,
         )
         with self._uow:
-            self._ensure_vehicle_of(draft.customer_id, draft.vehicle_id)
+            self._ensure_can_be_received(draft.customer_id, draft.vehicle_id)
             # Asked last: from here to the commit no other order can be created.
             order = replace(draft, folio_number=self._orders.next_folio_number())
             self._orders.add(order)

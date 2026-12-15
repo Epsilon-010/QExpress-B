@@ -16,7 +16,7 @@ from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
 from app.modules.orders.domain.notification import OrderNotification
-from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
+from app.modules.orders.domain.order import CLOSED_STATUSES, OrderQuery, ServiceOrder, StatusChange
 from app.modules.orders.domain.payment import Payment
 from app.modules.orders.domain.work import WorkItem
 from app.modules.users.domain.errors import EmailAlreadyInUseError
@@ -338,6 +338,11 @@ class InMemoryOrders:
     def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
         self.locked.append(order_id)
         return self.rows.get(order_id)
+
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        return any(
+            order.vehicle_id == vehicle_id and order.status not in CLOSED_STATUSES for order in self.rows.values()
+        )
 
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         found = [order for order in self.rows.values() if query.accepts(order)]

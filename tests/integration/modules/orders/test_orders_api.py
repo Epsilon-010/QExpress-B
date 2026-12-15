@@ -322,12 +322,13 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
 
 
 def test_an_order_needs_only_customer_and_vehicle_and_is_received_now_with_the_next_folio(
-    admin_client: TestClient, vehicle: Vehicle, session: Session
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
+    third = store_vehicle(session, vehicle.customer_id)
     before = datetime.now(UTC)
     minimal = _create(admin_client, vehicle)
-    blank = _create(admin_client, vehicle, fuel_level="", tower=" ", color_tag="", notify_phone="", notes=" ")
-    nulls = _create(admin_client, vehicle, received_at=None, promised_at=None, odometer_km=None)
+    blank = _create(admin_client, spare_vehicle, fuel_level="", tower=" ", color_tag="", notify_phone="", notes=" ")
+    nulls = _create(admin_client, third, received_at=None, promised_at=None, odometer_km=None)
 
     assert [order["folio_number"] for order in (minimal, blank, nulls)] == [1, 2, 3]
     for order in (minimal, blank, nulls):
@@ -412,13 +413,17 @@ def test_an_order_with_an_invalid_field_is_a_422_and_stores_nothing(
 
 
 def test_a_folio_taken_by_another_order_is_a_409_and_stores_nothing_more(
-    admin_client: TestClient, vehicle: Vehicle, session: Session, monkeypatch: pytest.MonkeyPatch
+    admin_client: TestClient,
+    vehicle: Vehicle,
+    spare_vehicle: Vehicle,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _create(admin_client, vehicle)
     # As if the number had been handed out twice: the unique index is what refuses the second order.
     monkeypatch.setattr(SqlAlchemyOrderRepository, "next_folio_number", lambda _: 1)
 
-    response = admin_client.post(ORDERS, json=_new_order(vehicle))
+    response = admin_client.post(ORDERS, json=_new_order(spare_vehicle))
 
     assert response.status_code == 409, response.text
     assert response.headers["content-type"] == "application/problem+json"
@@ -434,11 +439,11 @@ def test_orders_created_at_the_same_time_get_distinct_consecutive_folios(
     with Session(engine, expire_on_commit=False) as session:
         staff = store_user(session, STAFF_EMAIL)
         customer = store_customer(session)
-        vehicle = store_vehicle(session, customer.id)
-    attempts = 12
+        vehicles = [store_vehicle(session, customer.id) for _ in range(12)]
+    attempts = len(vehicles)
     barrier = Barrier(attempts)
 
-    def receive(_: int) -> tuple[int, int]:
+    def receive(vehicle: Vehicle) -> tuple[int, int]:
         with TestClient(concurrent_app, base_url=BASE_URL) as client:
             assert login(client, staff.email).status_code == 200
             barrier.wait(timeout=60)
@@ -446,7 +451,7 @@ def test_orders_created_at_the_same_time_get_distinct_consecutive_folios(
             return response.status_code, response.json().get("folio_number", 0)
 
     with ThreadPoolExecutor(attempts) as pool:
-        results = list(pool.map(receive, range(attempts)))
+        results = list(pool.map(receive, vehicles))
 
     assert [code for code, _ in results] == [201] * attempts, results
     assert sorted(folio for _, folio in results) == list(range(1, attempts + 1))
@@ -852,11 +857,12 @@ def test_orders_are_listed_newest_first_and_filtered(
     admin_client: TestClient, customer: Customer, vehicle: Vehicle, session: Session
 ) -> None:
     other = store_customer(session, "Customer 2")
+    second = store_vehicle(session, customer.id, plates="ABC7891")
     truck = store_vehicle(session, other.id, brand="Ford", model="Ranger", plates="XYZ99")
     now = datetime.now(UTC)
     oldest = _create(admin_client, vehicle, received_at=(now - timedelta(days=2)).isoformat())
     middle = _create(admin_client, truck, received_at=(now - timedelta(days=1)).isoformat())
-    newest = _create(admin_client, vehicle)
+    newest = _create(admin_client, second)
     _set_status(session, middle["id"], "finished")
 
     everything = admin_client.get(ORDERS)

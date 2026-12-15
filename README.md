@@ -56,6 +56,8 @@ list, create, read and update routes and no delete: a worker is deactivated with
 - In an update a missing or `null` field is left as it is; an empty string clears an optional field.
 - Plates are stored uppercase without spaces or dashes, the VIN and the RFC uppercase. A VIN can belong
   to one vehicle only (409 otherwise); customers may share name and phone.
+- The owner of a vehicle (`customer_id`) cannot change while it has an order that is neither delivered
+  nor cancelled (409). The rest of the vehicle can.
 - Every create and update writes its audit entry in the same transaction.
 
 ## Audit log
@@ -74,7 +76,8 @@ removed, and what it was stays in the audit trail.
 - `POST /orders` receives a vehicle: `customer_id` and `vehicle_id` are required and the vehicle has to
   belong to that customer (409 otherwise; 404 when either does not exist). The caller becomes the
   advisor, the status starts as `received` and the first step of the timeline is written with it.
-  `received_at` is now when missing. Dates carry their time zone and are stored in UTC.
+  `received_at` is now when missing. Dates carry their time zone and are stored in UTC. A vehicle has
+  one open order at a time: while it has one that is neither delivered nor cancelled, another is a 409.
 - The folio (`folio_number`) is the next integer, assigned while creating: creations wait for each
   other on a transaction lock, and the unique index refuses a repeated number with a 409.
 - `fuel_level` is one of `"1/4"`, `"1/2"`, `"3/4"`, `"1/1"`, stored as that text. `odometer_km` is an

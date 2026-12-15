@@ -16,7 +16,11 @@ from app.modules.vehicles.application.use_cases import (
     UpdateVehicleCommand,
     VehicleLookup,
 )
-from app.modules.vehicles.domain.errors import VehicleNotFoundError, VinAlreadyRegisteredError
+from app.modules.vehicles.domain.errors import (
+    OwnerOfReceivedVehicleError,
+    VehicleNotFoundError,
+    VinAlreadyRegisteredError,
+)
 from app.modules.vehicles.domain.vehicle import Vehicle
 from app.shared.domain.errors import InvalidValueError
 from tests.unit.modules.fakes import (
@@ -33,10 +37,21 @@ VIN = "3N1CN7AD5KL812345"
 
 
 @dataclass
+class FakeOpenOrders:
+    """The vehicles that are in the workshop, as the orders module would tell."""
+
+    received: set[UUID] = field(default_factory=set)
+
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        return vehicle_id in self.received
+
+
+@dataclass
 class World:
     uow: FakeUnitOfWork = field(default_factory=FakeUnitOfWork)
     vehicles: InMemoryVehicles = field(default_factory=InMemoryVehicles)
     customers: InMemoryCustomers = field(default_factory=InMemoryCustomers)
+    orders: FakeOpenOrders = field(default_factory=FakeOpenOrders)
     log: InMemoryAuditLog = field(default_factory=InMemoryAuditLog)
     clock: FixedClock = field(default_factory=FixedClock)
 
@@ -62,9 +77,8 @@ class World:
 
     def update(self, vehicle_id: UUID, **changes: object) -> Vehicle:
         command = UpdateVehicleCommand(**changes)  # type: ignore[arg-type]  # test helper forwards known fields
-        return UpdateVehicle(self.uow, self.vehicles, self.customers, audit_trail(self.log, self.clock))(
-            ACTOR, vehicle_id, command
-        )
+        audit = audit_trail(self.log, self.clock)
+        return UpdateVehicle(self.uow, self.vehicles, self.customers, self.orders, audit)(ACTOR, vehicle_id, command)
 
     def stored(self, customer_id: UUID, **overrides: object) -> Vehicle:
         """A vehicle that already exists, with a clean audit log and commit count."""
@@ -230,6 +244,20 @@ def test_a_vehicle_moves_to_another_existing_customer_but_not_to_an_unknown_one(
     assert world.uow.commits == 1
 
 
+def test_a_vehicle_in_the_workshop_keeps_its_owner_and_can_still_be_corrected() -> None:
+    world = World()
+    first, second = world.customer(), world.customer("Customer 2")
+    vehicle = world.stored(first.id)
+    world.orders.received.add(vehicle.id)
+
+    with pytest.raises(OwnerOfReceivedVehicleError, match="The owner of a vehicle with an open order cannot change"):
+        world.update(vehicle.id, customer_id=second.id, brand="Other")
+    assert world.vehicles.rows[vehicle.id] == vehicle
+    assert (world.log.entries, world.uow.commits) == ([], 0)
+
+    assert world.update(vehicle.id, customer_id=first.id, color="blue").color == "blue"
+
+
 def test_an_empty_string_clears_an_optional_field_of_a_vehicle() -> None:
     world = World()
     customer = world.customer()
@@ -331,8 +359,9 @@ def test_other_modules_read_vehicles_and_find_them_by_plates() -> None:
     bare = world.create(customer.id, model="March")
     lookup = VehicleLookup(world.vehicles)
 
-    assert lookup.find(versa.id) == versa
-    assert lookup.find(uuid4()) is None
+    assert lookup.find_for_update(versa.id) == versa
+    assert lookup.find_for_update(uuid4()) is None
+    assert world.vehicles.locked[-2] == versa.id
     assert {vehicle.id for vehicle in lookup.find_many([versa.id, bare.id, uuid4()])} == {versa.id, bare.id}
     assert lookup.find_many([]) == []
     assert lookup.ids_with_plates(" abc-12 ") == [versa.id]

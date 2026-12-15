@@ -112,7 +112,8 @@ class OrderCreate(Input):
     """The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.
 
     `received_at` is now when missing; `promised_at` cannot be before it (409). Dates carry their time zone.
-    Blank optional text is stored as no value. The vehicle has to belong to the customer.
+    Blank optional text is stored as no value. The vehicle has to belong to the customer and cannot have
+    another order that is neither delivered nor cancelled (409).
     """
 
     customer_id: UUID

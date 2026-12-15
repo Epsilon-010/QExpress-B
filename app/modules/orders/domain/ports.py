@@ -43,6 +43,9 @@ class OrderRepository(Protocol):
     def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
         """Read the order and lock its row until the transaction ends."""
 
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        """Whether the vehicle has an order that is neither delivered nor cancelled."""
+
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         """One page of the matching orders, the most recently received first; `total` counts every match."""
 
@@ -144,7 +147,8 @@ class CustomerDirectory(Protocol):
 class VehicleDirectory(Protocol):
     """What the orders module needs from the vehicles module."""
 
-    def find(self, vehicle_id: UUID) -> Vehicle | None: ...
+    def find_for_update(self, vehicle_id: UUID) -> Vehicle | None:
+        """The vehicle, locked until the transaction ends."""
 
     def find_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]: ...
 

@@ -147,9 +147,9 @@ def test_an_admin_adds_a_mark_and_the_mark_and_its_audit_entry_are_stored(
 
 
 def test_an_order_is_read_with_its_marks_oldest_first_and_the_listing_does_not_carry_them(
-    admin_client: TestClient, vehicle: Vehicle
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle
 ) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     without_marks = admin_client.get(f"{ORDERS}/{order['id']}").json()
 
     first = _add(admin_client, order["id"], view="top", note="")
@@ -360,8 +360,10 @@ def test_removing_a_mark_deletes_it_and_writes_what_it_was_to_the_audit_trail(
     }
 
 
-def test_an_order_holds_at_most_two_hundred_marks(admin_client: TestClient, vehicle: Vehicle, session: Session) -> None:
-    full, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+def test_an_order_holds_at_most_two_hundred_marks(
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
+) -> None:
+    full, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     _fill(session, full["id"], MAX_DAMAGE_MARKS - 1)
 
     last = admin_client.post(_marks(full["id"]), json=DENT)
@@ -438,8 +440,10 @@ def test_the_marks_of_a_delivered_or_cancelled_order_cannot_be_changed(
     assert len(audit_rows(session)) == 2
 
 
-def test_an_unknown_order_or_mark_is_a_404(admin_client: TestClient, vehicle: Vehicle, session: Session) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+def test_an_unknown_order_or_mark_is_a_404(
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
+) -> None:
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     mark = _add(admin_client, order["id"], note="deep")
     unknown_order = _marks(uuid4())
 
