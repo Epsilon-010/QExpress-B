@@ -585,7 +585,7 @@ def test_an_empty_string_clears_the_optional_fields_and_an_unchanged_order_write
         ({"customer_id": str(uuid4())}, "Invalid fields: customer_id"),
         ({"vehicle_id": str(uuid4())}, "Invalid fields: vehicle_id"),
         ({"folio_number": 9}, "Invalid fields: folio_number"),
-        ({"received_at": "2026-12-01T09:00:00Z"}, "Invalid fields: received_at"),
+        ({"received_at": "2026-12-01T09:00:00"}, "Invalid fields: received_at"),
         ({"advisor_id": str(uuid4())}, "Invalid fields: advisor_id"),
         ({"promised_at": "2026-12-15T09:00:00"}, "Invalid fields: promised_at"),
         ({"odometer_km": -5}, "Invalid fields: odometer_km"),

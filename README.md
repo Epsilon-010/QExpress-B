@@ -76,16 +76,19 @@ removed, and what it was stays in the audit trail.
 - `POST /orders` receives a vehicle: `customer_id` and `vehicle_id` are required and the vehicle has to
   belong to that customer (409 otherwise; 404 when either does not exist). The caller becomes the
   advisor, the status starts as `received` and the first step of the timeline is written with it.
-  `received_at` is now when missing. Dates carry their time zone and are stored in UTC. A vehicle has
+  `received_at` is now when missing and cannot be in the future (409). Dates carry their time zone and are stored in UTC. A vehicle has
   one open order at a time: while it has one that is neither delivered nor cancelled, another is a 409.
 - The folio (`folio_number`) is the next integer, assigned while creating: creations wait for each
   other on a transaction lock, and the unique index refuses a repeated number with a 409.
 - `fuel_level` is one of `"1/4"`, `"1/2"`, `"3/4"`, `"1/1"`, stored as that text. `odometer_km` is an
   integer from 0 to 9,999,999. `promised_at` cannot be before `received_at` (409).
-- `PATCH /orders/{id}` changes `promised_at`, `odometer_km`, `fuel_level`, `tower`, `color_tag`,
+- `PATCH /orders/{id}` changes `received_at`, `promised_at`, `odometer_km`, `fuel_level`, `tower`, `color_tag`,
   `notify_phone`, `notes` and `payment_method`, with the same convention as the catalogs (an empty
   string clears the fuel level, the payment method and the text fields). Status, customer, vehicle
   and folio are not editable there, and a delivered or cancelled order answers 409.
+- A corrected `received_at` cannot be later than now, `promised_at`, the first change of status or the
+  first notice, nor more than 30 days after a payment (409); cancelled notices and payments do not
+  count. The first step of the timeline moves with it.
 - `payment_method` is the form of payment written on the paper form: `cash`, `card`, `transfer` or
   `other`. It is optional on `POST /orders` too and says nothing about what was actually paid.
 - `GET /inventory-concepts` lists the yes/no inventory of the paper form. The catalog is filled by

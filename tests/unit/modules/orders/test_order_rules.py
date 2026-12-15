@@ -14,6 +14,7 @@ from app.modules.orders.domain.errors import (
     InvalidTowerError,
     OrderClosedError,
     PromisedBeforeReceptionError,
+    ReceptionInFutureError,
 )
 from app.modules.orders.domain.order import (
     MAX_COLOR_TAG_LENGTH,
@@ -122,7 +123,7 @@ def test_free_text_fields_have_a_length_limit() -> None:
 def test_the_reception_date_is_kept_in_utc() -> None:
     mexico = timezone(timedelta(hours=-6))
 
-    received = normalize_received_at(datetime(2026, 12, 14, 3, 0, tzinfo=mexico))
+    received = normalize_received_at(datetime(2026, 12, 14, 3, 0, tzinfo=mexico), RECEIVED)
 
     assert received == RECEIVED
     assert received.tzinfo is UTC
@@ -135,7 +136,12 @@ def test_the_reception_date_is_kept_in_utc() -> None:
 )
 def test_a_reception_date_that_is_not_a_moment_in_time_is_rejected(moment: datetime) -> None:
     with pytest.raises(InvalidReceptionDateError, match="Invalid reception date"):
-        normalize_received_at(moment)
+        normalize_received_at(moment, RECEIVED)
+
+
+def test_the_reception_date_is_not_in_the_future() -> None:
+    with pytest.raises(ReceptionInFutureError, match="The reception date cannot be in the future"):
+        normalize_received_at(RECEIVED + timedelta(microseconds=1), RECEIVED)
 
 
 def test_the_promised_date_is_not_before_the_reception() -> None:

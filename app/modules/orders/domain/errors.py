@@ -145,6 +145,20 @@ class PromisedBeforeReceptionError(ConflictError):
     detail = "The promised date cannot be before the reception"
 
 
+class ReceptionInFutureError(ConflictError):
+    """A conflict, not an invalid value: the same date is fine once it has come."""
+
+    detail = "The reception date cannot be in the future"
+
+
+class ReceptionAfterStatusChangeError(ConflictError):
+    detail = "The reception date cannot be after the first change of status"
+
+
+class ReceptionAfterNoticeError(ConflictError):
+    detail = "The reception date cannot be after the first notice to the customer"
+
+
 class VehicleOfAnotherCustomerError(ConflictError):
     detail = "The vehicle does not belong to that customer"
 

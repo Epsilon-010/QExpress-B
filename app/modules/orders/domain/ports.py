@@ -54,6 +54,9 @@ class OrderRepository(Protocol):
 
     def add_status_change(self, change: StatusChange) -> None: ...
 
+    def redate_reception_step(self, order: ServiceOrder) -> None:
+        """Date the first step of the timeline of an existing order with its reception."""
+
     def status_history(self, order_id: UUID) -> list[StatusChange]:
         """The timeline of the order, oldest first."""
 

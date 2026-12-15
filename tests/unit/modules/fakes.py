@@ -360,6 +360,14 @@ class InMemoryOrders:
     def add_status_change(self, change: StatusChange) -> None:
         self.history.append(change)
 
+    def redate_reception_step(self, order: ServiceOrder) -> None:
+        self.history = [
+            replace(change, changed_at=order.received_at)
+            if change.order_id == order.id and change.from_status is None
+            else change
+            for change in self.history
+        ]
+
     def status_history(self, order_id: UUID) -> list[StatusChange]:
         return [change for change in self.history if change.order_id == order_id]
 

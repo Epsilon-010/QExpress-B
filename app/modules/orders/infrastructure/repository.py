@@ -4,7 +4,7 @@ from datetime import UTC
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, false, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -266,6 +266,7 @@ class SqlAlchemyOrderRepository:
     def update(self, order: ServiceOrder) -> None:
         model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order.id))
         assert model is not None, "update() is called for an order that was just read"
+        model.received_at = order.received_at
         model.promised_at = order.promised_at
         model.odometer_km = order.odometer_km
         model.fuel_level = order.fuel_level.value if order.fuel_level else None
@@ -338,6 +339,13 @@ class SqlAlchemyOrderRepository:
             )
         )
         self._session.flush()
+
+    def redate_reception_step(self, order: ServiceOrder) -> None:
+        self._session.execute(
+            update(OrderStatusHistoryModel)
+            .where(OrderStatusHistoryModel.order_id == order.id, OrderStatusHistoryModel.from_status.is_(None))
+            .values(changed_at=order.received_at)
+        )
 
     def status_history(self, order_id: UUID) -> list[StatusChange]:
         statement = (

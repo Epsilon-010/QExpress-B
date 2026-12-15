@@ -110,7 +110,8 @@ AmountCents = Annotated[int, Field(ge=1, le=MAX_PAYMENT_CENTS), BeforeValidator(
 class OrderCreate(Input):
     """The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.
 
-    `received_at` is now when missing; `promised_at` cannot be before it (409). Dates carry their time zone.
+    `received_at` is now when missing and cannot be in the future (409); `promised_at` cannot be before
+    it (409). Dates carry their time zone.
     Blank optional text is stored as no value. The vehicle has to belong to the customer and cannot have
     another order that is neither delivered nor cancelled (409).
     """
@@ -148,10 +149,13 @@ class OrderUpdate(Input):
 
     An empty string clears the fuel level, the tower, the color tag, the phone to notify, the notes
     or the payment method.
-    The promised date and the odometer can be changed but not cleared; a promised date before the
-    reception is a 409.
+    The dates and the odometer can be changed but not cleared; a promised date before the reception is
+    a 409. So is a reception in the future, after the first change of status or the first notice that
+    stands, or more than 30 days after a payment that stands. The first step of the timeline moves with
+    the reception.
     """
 
+    received_at: Moment | None = None
     promised_at: Moment | None = None
     odometer_km: OdometerKm | None = None
     fuel_level: FuelLevelText | None = None
@@ -163,6 +167,7 @@ class OrderUpdate(Input):
 
     def to_command(self) -> UpdateOrderCommand:
         return UpdateOrderCommand(
+            received_at=self.received_at,
             promised_at=self.promised_at,
             odometer_km=self.odometer_km,
             fuel_level=self.fuel_level,

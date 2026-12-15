@@ -22,6 +22,7 @@ from app.modules.orders.domain.errors import (
     OrderClosedError,
     OrderStatusChangeNotAllowedError,
     PromisedBeforeReceptionError,
+    ReceptionInFutureError,
 )
 from app.modules.orders.domain.moments import in_utc, iso
 from app.modules.orders.domain.parties import OrderParties
@@ -90,8 +91,11 @@ class FuelLevel(StrEnum):
     FULL = "1/1"
 
 
-def normalize_received_at(moment: datetime) -> datetime:
-    return in_utc(moment, InvalidReceptionDateError)
+def normalize_received_at(moment: datetime, now: datetime) -> datetime:
+    received_at = in_utc(moment, InvalidReceptionDateError)
+    if received_at > now:
+        raise ReceptionInFutureError
+    return received_at
 
 
 def normalize_promised_at(moment: datetime, received_at: datetime) -> datetime:

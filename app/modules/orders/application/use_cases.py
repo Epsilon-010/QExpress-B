@@ -87,6 +87,7 @@ from app.modules.orders.domain.ports import (
     VehicleDirectory,
     WorkerDirectory,
 )
+from app.modules.orders.domain.reception import ensure_reception_fits
 from app.modules.orders.domain.tracking import SharedLink, TrackingLink, new_tracking_token
 from app.modules.orders.domain.work import (
     WORK_ITEM_AUDIT_ENTITY,
@@ -130,6 +131,7 @@ class CreateOrderCommand:
 class UpdateOrderCommand:
     """`None` leaves a field as it is; blank text clears the fuel level, the payment method and the text fields."""
 
+    received_at: datetime | None = None
     promised_at: datetime | None = None
     odometer_km: int | None = None
     fuel_level: str | None = None
@@ -391,7 +393,7 @@ class CreateOrder:
     def __call__(self, actor_id: UUID, command: CreateOrderCommand) -> OrderDetail:
         """Receive a vehicle: the signed-in user is the advisor and the order starts as received."""
         now = self._clock()
-        received_at = now if command.received_at is None else normalize_received_at(command.received_at)
+        received_at = now if command.received_at is None else normalize_received_at(command.received_at, now)
         draft = ServiceOrder(
             id=uuid4(),
             folio_number=0,
@@ -512,21 +514,43 @@ def _open_order_for_update(orders: OrderRepository, order_id: UUID) -> ServiceOr
 class UpdateOrder:
     """Changes the reception fields. The status, the customer, the vehicle and the folio are not edited here."""
 
-    def __init__(self, uow: UnitOfWork, orders: OrderRepository, details: OrderDetails, audit: AuditTrail) -> None:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
         self._uow = uow
         self._orders = orders
         self._details = details
         self._audit = audit
+        self._clock = clock
+
+    def _received_at(self, current: ServiceOrder, moment: datetime | None) -> datetime:
+        """The reception date of the order once updated; the one it has is not questioned when it comes back."""
+        if moment is None or moment == current.received_at:
+            return current.received_at
+        received_at = normalize_received_at(moment, self._clock())
+        ensure_reception_fits(
+            received_at,
+            self._orders.status_history(current.id),
+            self._orders.notifications(current.id),
+            self._orders.payments(current.id),
+        )
+        return received_at
 
     def __call__(self, actor_id: UUID, order_id: UUID, command: UpdateOrderCommand) -> OrderDetail:
         with self._uow:
             current = _open_order_for_update(self._orders, order_id)
-            received_at = current.received_at
+            received_at = self._received_at(current, command.received_at)
+            promised_at = current.promised_at if command.promised_at is None else command.promised_at
             updated = replace(
                 current,
-                promised_at=changed(
-                    command.promised_at, current.promised_at, lambda moment: normalize_promised_at(moment, received_at)
-                ),
+                received_at=received_at,
+                # Checked again when only the reception moves: the promise already made has to stay after it.
+                promised_at=given(promised_at, lambda moment: normalize_promised_at(moment, received_at)),
                 odometer_km=changed(command.odometer_km, current.odometer_km, normalize_odometer),
                 fuel_level=changed(command.fuel_level, current.fuel_level, normalize_fuel_level),
                 tower=changed(command.tower, current.tower, normalize_tower),
@@ -537,6 +561,8 @@ class UpdateOrder:
             )
             if updated != current:
                 self._orders.update(updated)
+                if updated.received_at != current.received_at:
+                    self._orders.redate_reception_step(updated)
                 self._audit.record(
                     actor_id=actor_id,
                     action=AuditAction.UPDATE,

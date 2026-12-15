@@ -374,7 +374,7 @@ def test_an_order_with_an_invalid_field_is_not_created(overrides: dict[str, obje
     "overrides",
     [
         {"promised_at": datetime(2026, 12, 14, 8, 59, tzinfo=UTC)},
-        {"received_at": datetime(2026, 12, 20, tzinfo=UTC), "promised_at": datetime(2026, 12, 19, tzinfo=UTC)},
+        {"received_at": datetime(2026, 12, 10, tzinfo=UTC), "promised_at": datetime(2026, 12, 9, tzinfo=UTC)},
     ],
     ids=["before now", "before the given reception"],
 )

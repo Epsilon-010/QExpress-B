@@ -173,7 +173,7 @@ class OrderWorkItemModel(UUIDPrimaryKey, CreatedAt, Base):
 
 
 class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
-    """The timeline of an order. Append-only."""
+    """The timeline of an order. Steps are only added; the date of the first one follows the reception."""
 
     __tablename__ = "order_status_history"
     __table_args__ = (

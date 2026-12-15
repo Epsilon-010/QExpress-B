@@ -108,12 +108,13 @@ def get_create_order(session: SessionDep, details: DetailsDep, clock: ClockDep) 
     )
 
 
-def get_update_order(session: SessionDep, details: DetailsDep) -> UpdateOrder:
+def get_update_order(session: SessionDep, details: DetailsDep, clock: ClockDep) -> UpdateOrder:
     return UpdateOrder(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
         details,
         build_audit_trail(session),
+        clock,
     )
 
 
