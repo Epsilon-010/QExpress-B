@@ -113,7 +113,7 @@ class OrderRepository(Protocol):
 
 class InventoryCatalog(Protocol):
     def list_active(self) -> list[InventoryConcept]:
-        """The concepts in use, by section, subsection and position."""
+        """The concepts in use, by section and position."""
 
     def names(self, concept_ids: Collection[UUID]) -> Mapping[UUID, str]:
         """The names of the concepts that exist among those ids, in use or not."""

@@ -94,7 +94,7 @@ concepts_router = APIRouter(
 def list_inventory_concepts(
     use_case: Annotated[ListInventoryConcepts, Depends(get_list_inventory_concepts)],
 ) -> InventoryConceptList:
-    """The concepts of the yes/no inventory in use, by section, subsection and position."""
+    """The concepts of the yes/no inventory in use, by section and position."""
     return InventoryConceptList.from_domain(use_case())
 
 

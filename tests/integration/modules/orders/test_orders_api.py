@@ -104,6 +104,7 @@ def retired_concept(session: Session) -> Iterator[UUID]:
     session.commit()
     yield concept.id
     session.rollback()
+    session.execute(delete(OrderInventoryItemModel).where(OrderInventoryItemModel.concept_id == concept.id))
     session.execute(delete(InventoryConceptModel).where(InventoryConceptModel.id == concept.id))
     session.commit()
 
@@ -693,6 +694,29 @@ def test_a_retired_concept_is_not_listed(admin_client: TestClient, retired_conce
 
     assert str(retired_concept) not in {concept["id"] for concept in body["items"]}
     assert body["total"] == len(INVENTORY_CATALOG)
+
+
+def test_replacing_the_inventory_keeps_the_answers_about_retired_concepts(
+    admin_client: TestClient, vehicle: Vehicle, session: Session, retired_concept: UUID
+) -> None:
+    created = _create(admin_client, vehicle)
+    order_id = UUID(str(created["id"]))
+    session.add(OrderInventoryItemModel(order_id=order_id, concept_id=retired_concept, present=True, note="old"))
+    session.commit()
+    antenna = _concepts(admin_client)["Antena"]
+    path = f"{ORDERS}/{order_id}/inventory"
+    kept = {"concept_id": str(retired_concept), "present": True, "note": "old"}
+
+    # The screen offers only the concepts in use, so it never sends the retired one.
+    answered = admin_client.put(path, json={"items": [{"concept_id": antenna, "present": True}]})
+    emptied = admin_client.put(path, json={"items": []})
+
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["inventory"] == [{"concept_id": antenna, "present": True, "note": None}, kept]
+    assert emptied.json()["inventory"] == [kept]
+    [_, first, second] = audit_rows(session)
+    assert first.changes == {f"{antenna}.present": {"before": None, "after": True}}
+    assert second.changes == {f"{antenna}.present": {"before": True, "after": None}}
 
 
 def test_the_inventory_of_an_order_is_replaced_as_a_whole_and_audited(
