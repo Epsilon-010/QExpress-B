@@ -197,6 +197,9 @@ def test_a_search_reads_a_folio_number_only_from_digits() -> None:
     assert OrderSearch.parse(" 12 ") == OrderSearch(text="12", folio_number=12)
     assert OrderSearch.parse("Customer 1") == OrderSearch(text="Customer 1", folio_number=None)
     # A number no folio can reach is only text: the database's integer would overflow.
+    assert OrderSearch.parse("1") == OrderSearch(text="1", folio_number=1)
+    assert OrderSearch.parse("2147483647") == OrderSearch(text="2147483647", folio_number=2147483647)
+    assert OrderSearch.parse("2147483648") == OrderSearch(text="2147483648", folio_number=None)
     assert OrderSearch.parse("99999999999") == OrderSearch(text="99999999999", folio_number=None)
     assert OrderSearch.parse("0") == OrderSearch(text="0", folio_number=None)
     assert OrderSearch.parse("١٢") == OrderSearch(text="١٢", folio_number=None)
