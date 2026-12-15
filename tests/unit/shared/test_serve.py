@@ -40,6 +40,7 @@ def test_the_access_log_never_shows_the_token_of_a_customer_link(capsys: pytest.
     line = '%s - "%s %s HTTP/%s" %d'
 
     logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/tracking/secret-token?a=1", "1.1", 200)
+    logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/%74racking%2Fsecret-token", "1.1", 200)
     logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/orders/123", "1.1", 200)
 
     logged = capsys.readouterr().out

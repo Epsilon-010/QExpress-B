@@ -9,6 +9,7 @@ import logging
 import re
 from copy import deepcopy
 from typing import Any
+from urllib.parse import unquote
 
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
@@ -18,14 +19,18 @@ from app.shared.infrastructure.config import Settings, get_settings
 _PRIVATE_LINK = re.compile(r"(/tracking/)[^/?\s]+")
 
 
+def _hide_link(text: str) -> str:
+    """The route is reached by any percent-encoded spelling of it, so the decoded text is what is searched."""
+    decoded = unquote(text)
+    return _PRIVATE_LINK.sub(r"\1***", decoded) if _PRIVATE_LINK.search(decoded) else text
+
+
 class PrivateLinkFilter(logging.Filter):
     """Takes the token of a customer link out of the access log: whoever reads it could open the order."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
-            record.args = tuple(
-                _PRIVATE_LINK.sub(r"\1***", value) if isinstance(value, str) else value for value in record.args
-            )
+            record.args = tuple(_hide_link(value) if isinstance(value, str) else value for value in record.args)
         return True
 
 

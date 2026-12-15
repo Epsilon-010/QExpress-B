@@ -10,7 +10,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.shared.infrastructure.http.client import normalize_address
-from app.shared.infrastructure.http.problems import problem_response
+from app.shared.infrastructure.http.problems import SECURITY_HEADERS, problem_response
 
 # Far above the largest real request (a whole inventory with its notes).
 MAX_BODY_BYTES = 1024 * 1024
@@ -18,13 +18,6 @@ WINDOW_SECONDS = 60
 
 _TOO_LARGE = "The request is too large"
 _TOO_MANY = "Too many attempts; try again later"
-_HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    # Answers carry personal data: neither the browser nor a proxy keeps them.
-    "Cache-Control": "no-store",
-}
 
 
 class SecurityHeaders:
@@ -35,7 +28,7 @@ class SecurityHeaders:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                for name, value in _HEADERS.items():
+                for name, value in SECURITY_HEADERS.items():
                     headers.setdefault(name, value)
             await send(message)
 

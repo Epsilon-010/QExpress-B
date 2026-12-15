@@ -23,6 +23,13 @@ from app.shared.domain.errors import (
 logger = logging.getLogger(__name__)
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    # Answers carry personal data: neither the browser nor a proxy keeps them.
+    "Cache-Control": "no-store",
+}
 
 
 class Problem(BaseModel):
@@ -138,7 +145,10 @@ async def _domain_error(_: Request, exc: Exception) -> JSONResponse:
 
 async def _unhandled_error(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled error", exc_info=exc)
-    return problem_response(500, "Unexpected error")
+    response = problem_response(500, "Unexpected error")
+    # This answer is built outside the middlewares, so the one that adds the headers never sees it.
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 
 def install_problem_handlers(app: FastAPI) -> None:

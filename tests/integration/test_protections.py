@@ -72,6 +72,21 @@ def test_every_answer_carries_the_security_headers(settings: Settings) -> None:
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_an_unexpected_error_carries_the_security_headers_too(settings: Settings) -> None:
+    app = create_app(settings)
+
+    def broken() -> None:
+        raise RuntimeError("unexpected")
+
+    app.add_api_route("/broken", broken)
+    response = _client(app).get("/broken")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Unexpected error"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+
+
 @pytest.mark.parametrize(("environment", "status"), [("production", 404), ("development", 200)])
 def test_the_docs_are_not_served_in_production(settings: Settings, environment: str, status: int) -> None:
     changes = {"environment": environment, "jwt_secret": SecretStr("s" * 32)}
