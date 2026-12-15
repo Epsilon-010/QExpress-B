@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import UTC
 from uuid import UUID
 
@@ -86,6 +87,14 @@ class SqlAlchemyUserRepository:
     def get_by_email(self, email: str) -> User | None:
         model = self._one(select(UserModel).where(UserModel.email == email))
         return _to_domain(model) if model else None
+
+    def get_many(self, user_ids: Collection[UUID]) -> list[User]:
+        if not user_ids:
+            return []
+        statement = select(UserModel).where(UserModel.id.in_(user_ids))
+        return [
+            _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
+        ]
 
     def list_all(self) -> list[User]:
         statement = select(UserModel).order_by(UserModel.created_at, UserModel.id)

@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Protocol
 from uuid import UUID
 
@@ -24,6 +25,9 @@ class UserRepository(Protocol):
         """Read the user and lock its row until the transaction ends."""
 
     def get_by_email(self, email: str) -> User | None: ...
+
+    def get_many(self, user_ids: Collection[UUID]) -> list[User]:
+        """The users that exist among those ids, active or not, in no particular order."""
 
     def list_all(self) -> list[User]: ...
 

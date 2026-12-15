@@ -48,6 +48,13 @@ list, create, read and update routes and no delete: a worker is deactivated with
   to one vehicle only (409 otherwise); customers may share name and phone.
 - Every create and update writes its audit entry in the same transaction.
 
+## Audit log
+
+`GET /api/v1/audit-log` is for admins only and is the only route of the trail: nothing edits or
+deletes an entry. It answers pages (`limit`, `offset`) with the newest entry first and takes the
+filters `user_id`, `action`, `entity_type` and `order_id`. Entries store ids; `names` in the answer
+has the current name of every user, customer, vehicle, worker and inventory concept they mention.
+
 ## Service orders
 
 `/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Orders, work items

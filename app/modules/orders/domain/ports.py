@@ -1,4 +1,4 @@
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Protocol
 from uuid import UUID
 
@@ -39,6 +39,9 @@ class OrderRepository(Protocol):
 
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         """One page of the matching orders, the most recently received first; `total` counts every match."""
+
+    def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
+        """The folio of the orders that exist among those ids."""
 
     def add_status_change(self, change: StatusChange) -> None: ...
 
@@ -105,6 +108,9 @@ class OrderRepository(Protocol):
 class InventoryCatalog(Protocol):
     def list_active(self) -> list[InventoryConcept]:
         """The concepts in use, by section, subsection and position."""
+
+    def names(self, concept_ids: Collection[UUID]) -> Mapping[UUID, str]:
+        """The names of the concepts that exist among those ids, in use or not."""
 
 
 class CustomerDirectory(Protocol):

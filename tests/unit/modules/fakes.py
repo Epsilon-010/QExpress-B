@@ -1,6 +1,6 @@
 """In-memory doubles for the ports, shared by the unit tests."""
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
@@ -8,7 +8,7 @@ from typing import Self
 from uuid import UUID
 
 from app.modules.audit.application.audit_trail import AuditTrail
-from app.modules.audit.domain.audit import AuditEntry
+from app.modules.audit.domain.audit import AuditEntry, AuditQuery
 from app.modules.auth.domain.session import AccessClaims, RefreshToken
 from app.modules.customers.domain.customer import Customer, CustomerSearch
 from app.modules.customers.domain.errors import CustomerNotFoundError
@@ -77,6 +77,9 @@ class InMemoryUsers:
     def get_by_email(self, email: str) -> User | None:
         return next((user for user in self.rows.values() if user.email == email), None)
 
+    def get_many(self, user_ids: Collection[UUID]) -> list[User]:
+        return [user for user in self.rows.values() if user.id in user_ids]
+
     def list_all(self) -> list[User]:
         return list(self.rows.values())
 
@@ -119,6 +122,15 @@ class InMemoryAuditLog:
 
     def has_activity(self, user_id: UUID) -> bool:
         return any(entry.user_id == user_id for entry in self.entries)
+
+    def search(self, query: AuditQuery, limit: int, offset: int) -> Page[AuditEntry]:
+        wanted = {name: value for name, value in vars(query).items() if value is not None}
+        found = [
+            entry
+            for entry in reversed(self.entries)
+            if all(getattr(entry, name) == value for name, value in wanted.items())
+        ]
+        return Page(items=found[offset : offset + limit], total=len(found))
 
 
 def audit_trail(log: InMemoryAuditLog, clock: FixedClock | None = None) -> AuditTrail:
@@ -320,6 +332,9 @@ class InMemoryOrders:
         found.sort(key=lambda order: (order.received_at, order.folio_number), reverse=True)
         return Page(items=found[offset : offset + limit], total=len(found))
 
+    def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
+        return {order.id: order.folio_number for order in self.rows.values() if order.id in order_ids}
+
     def add_status_change(self, change: StatusChange) -> None:
         self.history.append(change)
 
@@ -403,3 +418,6 @@ class InMemoryInventoryCatalog:
 
     def list_active(self) -> list[InventoryConcept]:
         return [concept for concept in self.concepts if concept.is_active]
+
+    def names(self, concept_ids: Collection[UUID]) -> Mapping[UUID, str]:
+        return {concept.id: concept.name for concept in self.concepts if concept.id in concept_ids}

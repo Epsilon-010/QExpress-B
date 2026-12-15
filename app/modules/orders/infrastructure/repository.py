@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC
 from uuid import UUID
 
@@ -254,6 +254,11 @@ class SqlAlchemyOrderRepository:
         rows = self._session.scalars(statement.execution_options(populate_existing=True))
         return Page(items=[_to_order(model) for model in rows], total=total)
 
+    def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
+        statement = select(ServiceOrderModel.id, ServiceOrderModel.folio_number)
+        rows = self._session.execute(statement.where(ServiceOrderModel.id.in_(order_ids)))
+        return {row.id: row.folio_number for row in rows}
+
     def add_status_change(self, change: StatusChange) -> None:
         self._session.add(
             OrderStatusHistoryModel(
@@ -478,3 +483,8 @@ class SqlAlchemyInventoryCatalog:
         statement = select(InventoryConceptModel).where(InventoryConceptModel.is_active).order_by(*_CATALOG_ORDER)
         rows = self._session.scalars(statement.execution_options(populate_existing=True))
         return [_to_concept(model) for model in rows]
+
+    def names(self, concept_ids: Collection[UUID]) -> Mapping[UUID, str]:
+        statement = select(InventoryConceptModel.id, InventoryConceptModel.name)
+        rows = self._session.execute(statement.where(InventoryConceptModel.id.in_(concept_ids)))
+        return {row.id: row.name for row in rows}
