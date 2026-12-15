@@ -14,7 +14,14 @@ from app.modules.audit.infrastructure.composition import build_audit_trail
 from app.modules.audit.infrastructure.models import AuditLogModel
 from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
-from app.modules.orders.application.use_cases import CreateOrder, CreateOrderCommand, OrderDetails
+from app.modules.orders.application.use_cases import (
+    AddDamageMark,
+    AddDamageMarkCommand,
+    CreateOrder,
+    CreateOrderCommand,
+    OrderDetails,
+    RemoveDamageMark,
+)
 from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryItem
@@ -493,6 +500,34 @@ def test_the_order_is_not_stored_when_its_audit_entry_cannot_be_written(
     with Session(engine) as another:
         assert count(another, ServiceOrderModel) == 0
         assert count(another, OrderStatusHistoryModel) == 0
+        assert count(another, AuditLogModel) == 0
+
+
+def test_a_damage_mark_change_is_not_stored_when_its_audit_entry_cannot_be_written(
+    world: World, session: Session, engine: Engine, admin: User
+) -> None:
+    class BrokenRecorder:
+        def record(self, entry: AuditEntry) -> None:
+            raise RuntimeError("audit storage is down")
+
+        def has_activity(self, user_id: object) -> bool:
+            return False
+
+    order = world.stored(1)
+    kept = _mark(order.id)
+    world.orders.add_damage_mark(kept)
+    session.commit()
+    broken = BrokenRecorder()
+    uow, audit = SqlAlchemyUnitOfWork(session), AuditTrail(broken, broken)
+    dent = AddDamageMarkCommand(view=DamageView.TOP, x=0.5, y=0.5, damage_type=DamageType.DENT)
+
+    with pytest.raises(RuntimeError, match="audit storage is down"):
+        AddDamageMark(uow, world.orders, audit)(admin.id, order.id, dent)
+    with pytest.raises(RuntimeError, match="audit storage is down"):
+        RemoveDamageMark(uow, world.orders, audit)(admin.id, order.id, kept.id)
+
+    with Session(engine) as another:
+        assert [row.id for row in another.scalars(select(OrderDamageMarkModel))] == [kept.id]
         assert count(another, AuditLogModel) == 0
 
 
