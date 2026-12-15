@@ -3,6 +3,7 @@
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.modules.audit.infrastructure import router as audit
 from app.modules.auth.infrastructure import router as auth
 from app.modules.customers.infrastructure import router as customers
 from app.modules.orders.infrastructure import router as orders
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(vehicles.router)
     api.include_router(orders.concepts_router)
     api.include_router(orders.router)
+    api.include_router(audit.router)
     app.include_router(api)
     return app
 

@@ -32,6 +32,16 @@ class AuditEntry:
     created_at: datetime
 
 
+@dataclass(frozen=True)
+class AuditQuery:
+    """Which entries a reader wants; a filter left out takes every one."""
+
+    user_id: UUID | None = None
+    action: AuditAction | None = None
+    entity_type: str | None = None
+    order_id: UUID | None = None
+
+
 def _same(old: object, new: object) -> bool:
     # `True == 1` in Python; a value that changes type is still a change worth recording.
     return type(old) is type(new) and old == new

@@ -1,5 +1,6 @@
 """Use cases of the users module. Only an admin reaches the ones that change data."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -194,7 +195,7 @@ class SeedAdmin:
 
 
 class UserLookup:
-    """Read access other modules use to identify a user (the auth module, for sessions)."""
+    """Read access other modules use to identify a user (auth for sessions, orders and audit for names)."""
 
     def __init__(self, users: UserRepository) -> None:
         self._users = users
@@ -204,3 +205,7 @@ class UserLookup:
 
     def find_by_email(self, email: str) -> User | None:
         return self._users.get_by_email(email)
+
+    def find_many(self, user_ids: Collection[UUID]) -> list[User]:
+        """The users with those ids, active or not, in no particular order."""
+        return self._users.get_many(user_ids)

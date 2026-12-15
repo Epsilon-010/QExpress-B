@@ -4,7 +4,7 @@ notices to the customer and payments.
 Admin and staff reach all of them.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
@@ -1012,3 +1012,17 @@ class ListInventoryConcepts:
 
     def __call__(self) -> list[InventoryConcept]:
         return self._catalog.list_active()
+
+
+class OrderLookup:
+    """Read access other modules use to refer to an order and to its inventory (the audit module, for names)."""
+
+    def __init__(self, orders: OrderRepository, catalog: InventoryCatalog) -> None:
+        self._orders = orders
+        self._catalog = catalog
+
+    def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
+        return self._orders.folio_numbers(order_ids)
+
+    def concept_names(self, concept_ids: Collection[UUID]) -> Mapping[UUID, str]:
+        return self._catalog.names(concept_ids)
