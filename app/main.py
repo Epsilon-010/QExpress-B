@@ -12,6 +12,7 @@ from app.modules.users.infrastructure import router as users
 from app.modules.vehicles.infrastructure import router as vehicles
 from app.modules.workers.infrastructure import router as workers
 from app.shared.infrastructure.config import Settings, get_settings
+from app.shared.infrastructure.database import connection_turns
 from app.shared.infrastructure.http import health
 from app.shared.infrastructure.http.problems import PROBLEM_RESPONSES, install_problem_handlers
 
@@ -23,6 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="QExpress API", version="0.1.0")
     # Dependencies read the settings this app was built with, not the process-wide ones.
     app.dependency_overrides[get_settings] = lambda: settings
+    app.state.connection_turns = connection_turns()
     install_problem_handlers(app)
     if settings.cors_origins:
         app.add_middleware(

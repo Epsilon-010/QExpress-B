@@ -1,10 +1,15 @@
 """Database base classes, engine and the per-request session."""
 
-from collections.abc import Iterator
+import asyncio
+from collections.abc import AsyncIterator
 from datetime import datetime
 from functools import lru_cache
+from typing import Any
 from uuid import UUID, uuid4
 
+from anyio import CancelScope
+from fastapi import Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import DateTime, Engine, MetaData, Uuid, create_engine, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -37,11 +42,32 @@ class CreatedAt:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+MAX_CONNECTIONS = 15
+POOL: dict[str, Any] = {"pool_size": MAX_CONNECTIONS, "max_overflow": 0}
+
+
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True, hide_parameters=True)
+    return create_engine(get_settings().database_url, pool_pre_ping=True, hide_parameters=True, **POOL)
 
 
-def get_session() -> Iterator[Session]:
-    with Session(get_engine(), expire_on_commit=False) as session:
-        yield session
+def connection_turns() -> asyncio.Semaphore:
+    """One turn per connection; the app keeps it for `get_session`."""
+    return asyncio.Semaphore(MAX_CONNECTIONS)
+
+
+async def get_session(request: Request) -> AsyncIterator[Session]:
+    """The session of the request, once there is a connection for it.
+
+    The wait happens here, where it takes no thread. If the requests waited inside the pool, they would
+    hold every thread while those that already have a connection need a thread to finish and give it
+    back: each side would wait for the other until the pool gives up, 30 seconds later, with a 500.
+    """
+    async with request.app.state.connection_turns:
+        session = Session(get_engine(), expire_on_commit=False)
+        try:
+            yield session
+        finally:
+            # Also when the client left: a turn given back without its connection would be a lie.
+            with CancelScope(shield=True):
+                await run_in_threadpool(session.close)
