@@ -16,6 +16,7 @@ from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
 from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
+from app.modules.orders.domain.work import WorkItem
 from app.modules.users.domain.errors import EmailAlreadyInUseError
 from app.modules.users.domain.user import Role, User
 from app.modules.vehicles.domain.errors import VinAlreadyRegisteredError
@@ -281,6 +282,7 @@ class InMemoryOrders:
         self.history: list[StatusChange] = []
         self.inventories: dict[UUID, list[InventoryItem]] = {}
         self.marks: dict[UUID, DamageMark] = {}
+        self.work: dict[UUID, WorkItem] = {}
         self.locked: list[UUID] = []
         self.folio_requests = 0
 
@@ -339,6 +341,23 @@ class InMemoryOrders:
 
     def remove_damage_mark(self, mark_id: UUID) -> None:
         del self.marks[mark_id]
+
+    def work_items(self, order_id: UUID) -> list[WorkItem]:
+        items = [item for item in self.work.values() if item.order_id == order_id]
+        return sorted(items, key=lambda item: item.position)
+
+    def count_work_items(self, order_id: UUID) -> int:
+        return len(self.work_items(order_id))
+
+    def get_work_item(self, order_id: UUID, item_id: UUID) -> WorkItem | None:
+        item = self.work.get(item_id)
+        return item if item is not None and item.order_id == order_id else None
+
+    def add_work_item(self, item: WorkItem) -> None:
+        self.work[item.id] = item
+
+    def update_work_item(self, item: WorkItem) -> None:
+        self.work[item.id] = item
 
 
 class InMemoryInventoryCatalog:

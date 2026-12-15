@@ -17,6 +17,7 @@ from app.modules.orders.infrastructure.models import (
     OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
+    OrderWorkItemModel,
     ServiceOrderModel,
 )
 from app.modules.orders.infrastructure.repository import SqlAlchemyOrderRepository
@@ -57,6 +58,8 @@ ORDER_FIELDS = {
     "notes",
     "inventory",
     "damage_marks",
+    "work_items",
+    "totals",
     "status_history",
     "created_at",
 }
@@ -71,8 +74,12 @@ ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("POST", f"{ORDERS}/{uuid4()}/damage-marks", {"view": "left", "x": 0.5, "y": 0.5, "damage_type": "dent"}),
     ("PATCH", f"{ORDERS}/{uuid4()}/damage-marks/{uuid4()}", {"note": "deep"}),
     ("DELETE", f"{ORDERS}/{uuid4()}/damage-marks/{uuid4()}", None),
+    ("POST", f"{ORDERS}/{uuid4()}/work-items", {"kind": "labor", "description": "Brakes", "unit_price_cents": 100}),
+    ("PATCH", f"{ORDERS}/{uuid4()}/work-items/{uuid4()}", {"quantity": 2}),
+    ("POST", f"{ORDERS}/{uuid4()}/work-items/{uuid4()}/status", {"status": "done"}),
 ]
 ROUTE_IDS = ["concepts", "list", "create", "get", "update", "inventory", "add-mark", "update-mark", "remove-mark"]
+ROUTE_IDS += ["add-work", "update-work", "move-work"]
 
 
 @pytest.fixture
@@ -122,8 +129,9 @@ def _nothing_was_stored(session: Session) -> bool:
         count(session, OrderStatusHistoryModel),
         count(session, OrderInventoryItemModel),
         count(session, OrderDamageMarkModel),
+        count(session, OrderWorkItemModel),
         audit_rows(session),
-    ) == (0, 0, 0, 0, [])
+    ) == (0, 0, 0, 0, 0, [])
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=ROUTE_IDS)
@@ -218,6 +226,8 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
         "notes": "noisy brakes",
         "inventory": [],
         "damage_marks": [],
+        "work_items": [],
+        "totals": {"parts_cents": 0, "labor_cents": 0, "outsourced_cents": 0, "total_cents": 0},
         "status_history": [
             {
                 "id": history_id,

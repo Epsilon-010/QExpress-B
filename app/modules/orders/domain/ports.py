@@ -6,8 +6,10 @@ from app.modules.customers.domain.customer import Customer
 from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
 from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
+from app.modules.orders.domain.work import WorkItem
 from app.modules.users.domain.user import User
 from app.modules.vehicles.domain.vehicle import Vehicle
+from app.modules.workers.domain.worker import Worker
 from app.shared.domain.pagination import Page
 
 
@@ -59,6 +61,20 @@ class OrderRepository(Protocol):
 
     def remove_damage_mark(self, mark_id: UUID) -> None: ...
 
+    def work_items(self, order_id: UUID) -> list[WorkItem]:
+        """The requested work of the order, by position."""
+
+    def count_work_items(self, order_id: UUID) -> int:
+        """How many work items the order has, cancelled ones included."""
+
+    def get_work_item(self, order_id: UUID, item_id: UUID) -> WorkItem | None:
+        """The work item, only when it belongs to that order."""
+
+    def add_work_item(self, item: WorkItem) -> None: ...
+
+    def update_work_item(self, item: WorkItem) -> None:
+        """Save what can change in an existing work item; its order and its position stay."""
+
 
 class InventoryCatalog(Protocol):
     def list_active(self) -> list[InventoryConcept]:
@@ -90,3 +106,12 @@ class UserDirectory(Protocol):
     """What the orders module needs from the users module: who the advisor is."""
 
     def find_by_id(self, user_id: UUID) -> User | None: ...
+
+
+class WorkerDirectory(Protocol):
+    """What the orders module needs from the workers module: who can do a work item and their names."""
+
+    def assignable(self, worker_id: UUID) -> Worker:
+        """The worker; raise the workers module's errors when there is none or it is inactive."""
+
+    def find_many(self, worker_ids: Collection[UUID]) -> list[Worker]: ...

@@ -8,6 +8,7 @@ from app.modules.orders.infrastructure.models import (
     OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
+    OrderWorkItemModel,
     ServiceOrderModel,
 )
 from app.modules.users.infrastructure.models import UserModel
@@ -22,6 +23,7 @@ __all__ = [
     "OrderDamageMarkModel",
     "OrderInventoryItemModel",
     "OrderStatusHistoryModel",
+    "OrderWorkItemModel",
     "RefreshTokenModel",
     "ServiceOrderModel",
     "UserModel",

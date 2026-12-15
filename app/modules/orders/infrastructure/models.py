@@ -32,6 +32,14 @@ from app.modules.orders.domain.order import (
     FuelLevel,
     OrderStatus,
 )
+from app.modules.orders.domain.work import (
+    MAX_CANCEL_REASON_LENGTH,
+    MAX_QUANTITY,
+    MAX_UNIT_PRICE_CENTS,
+    MAX_WORK_DESCRIPTION_LENGTH,
+    WorkKind,
+    WorkStatus,
+)
 from app.shared.domain.phone import MAX_PHONE_LENGTH
 from app.shared.infrastructure.database import Base, CreatedAt, UUIDPrimaryKey
 
@@ -124,6 +132,37 @@ class OrderDamageMarkModel(UUIDPrimaryKey, CreatedAt, Base):
     y: Mapped[float] = mapped_column(Double)
     damage_type: Mapped[str] = mapped_column(String(20))
     note: Mapped[str | None] = mapped_column(String(MAX_DAMAGE_NOTE_LENGTH))
+
+
+class OrderWorkItemModel(UUIDPrimaryKey, CreatedAt, Base):
+    """A line of the requested work. Money is whole cents; the totals are computed, never stored.
+
+    Rows are never deleted: an item is cancelled with a reason and keeps its position.
+    """
+
+    __tablename__ = "order_work_items"
+    __table_args__ = (
+        CheckConstraint(_one_of("kind", WorkKind), name="kind"),
+        CheckConstraint(_one_of("status", WorkStatus), name="status"),
+        CheckConstraint(f"quantity BETWEEN 1 AND {MAX_QUANTITY}", name="quantity"),
+        CheckConstraint(f"unit_price_cents BETWEEN 0 AND {MAX_UNIT_PRICE_CENTS}", name="unit_price_cents"),
+        CheckConstraint(
+            f"(status = '{WorkStatus.CANCELLED.value}') = (cancel_reason IS NOT NULL)", name="cancel_reason"
+        ),
+        # What guarantees that two items added at the same time never share a place.
+        UniqueConstraint("order_id", "position"),
+    )
+
+    order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    description: Mapped[str] = mapped_column(String(MAX_WORK_DESCRIPTION_LENGTH))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_price_cents: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20))
+    # No cascade: a worker is deactivated, never deleted, and stays on the work it was given.
+    worker_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("workers.id"))
+    position: Mapped[int] = mapped_column(Integer)
+    cancel_reason: Mapped[str | None] = mapped_column(String(MAX_CANCEL_REASON_LENGTH))
 
 
 class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
