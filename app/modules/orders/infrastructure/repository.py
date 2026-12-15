@@ -29,10 +29,9 @@ from app.shared.domain.pagination import Page
 _FOLIO_CONSTRAINT = "uq_service_orders_folio_number"
 _FOLIO_LOCK = "service_orders:folio"
 
-# Sections left to right as on the paper form; in each one, the concepts without subsection first.
+# Sections left to right and concepts top to bottom, as on the paper form.
 _CATALOG_ORDER = (
     case({section.value: rank for rank, section in enumerate(Section)}, value=InventoryConceptModel.section),
-    InventoryConceptModel.subsection.asc().nulls_first(),
     InventoryConceptModel.position,
     InventoryConceptModel.id,
 )

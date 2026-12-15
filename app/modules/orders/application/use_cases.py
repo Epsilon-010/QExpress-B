@@ -513,7 +513,10 @@ class UpdateOrder:
 
 
 class ReplaceInventory:
-    """Stores the whole inventory of an order at once: what is not sent is no longer part of it."""
+    """Stores the whole inventory of an order at once: what is not sent is no longer part of it.
+
+    The answers about concepts out of use stay as they are: nobody can send them nor see them to say so.
+    """
 
     def __init__(
         self,
@@ -532,8 +535,12 @@ class ReplaceInventory:
     def __call__(self, actor_id: UUID, order_id: UUID, answers: Sequence[InventoryAnswer]) -> OrderDetail:
         with self._uow:
             order = _open_order_for_update(self._orders, order_id)
-            items = build_inventory(order_id, answers, self._catalog.list_active())
-            before = inventory_snapshot(self._orders.inventory(order_id))
+            active = self._catalog.list_active()
+            stored = self._orders.inventory(order_id)
+            in_use = {concept.id for concept in active}
+            items = build_inventory(order_id, answers, active)
+            items += [item for item in stored if item.concept_id not in in_use]
+            before = inventory_snapshot(stored)
             after = inventory_snapshot(items)
             if after != before:
                 self._orders.replace_inventory(order_id, items)

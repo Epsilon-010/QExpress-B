@@ -306,7 +306,7 @@ def test_an_inventory_is_replaced_as_a_whole_and_read_in_the_order_of_the_catalo
     world: World, session: Session
 ) -> None:
     order, other = world.stored(1), world.stored(2)
-    antenna, mats, jack, others = world.concepts("Antena", "Tapetes de hule", "Gato", "Otras")
+    antenna, mats, jack, others = world.concepts("Antena", "Plástico alfombra", "Gato", "Otras")
     first = [
         InventoryItem(uuid4(), order.id, others, None, "roof rack"),
         InventoryItem(uuid4(), order.id, jack, True, None),
@@ -323,7 +323,7 @@ def test_an_inventory_is_replaced_as_a_whole_and_read_in_the_order_of_the_catalo
     world.orders.replace_inventory(order.id, second)
     session.commit()
 
-    assert stored_first == [first[3], first[2], first[1], first[0]]
+    assert stored_first == [first[3], first[0], first[2], first[1]]
     assert world.orders.inventory(order.id) == second
     assert world.orders.inventory(other.id) == untouched
     assert world.orders.inventory(uuid4()) == []
@@ -468,8 +468,8 @@ def test_the_catalog_reads_only_the_active_concepts_in_order(session: Session) -
     session.rollback()
 
     assert retired.id not in {concept.id for concept in concepts}
-    assert [concept.name for concept in concepts[:2]] == ["Unidad de luces", "1/4 de luces"]
-    assert concepts[-1].name == "Batería"
+    assert [concept.name for concept in concepts[:2]] == ["Unidad de luz", "Antena"]
+    assert concepts[-1].name == "Rines"
     assert all(concept.is_active for concept in concepts)
     for column, value in (("section", "roof"), ("subsection", "tools"), ("value_type", "number")):
         values = {"section": "exterior", "subsection": None, "value_type": "yes_no"} | {column: value}

@@ -521,7 +521,7 @@ class InventoryConceptOut(BaseModel):
 
 
 class InventoryConceptList(BaseModel):
-    """The active catalog, by section, subsection and position."""
+    """The active catalog, by section and position."""
 
     items: list[InventoryConceptOut]
     total: int

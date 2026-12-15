@@ -141,32 +141,84 @@ def test_the_audit_snapshot_of_an_inventory_is_flat_and_skips_empty_values() -> 
 
 
 def test_the_catalog_lists_the_concepts_of_the_paper_order() -> None:
-    by_group: dict[tuple[str, str | None], list[str]] = {}
+    columns: dict[str, list[str]] = {}
     for entry in INVENTORY_CATALOG:
-        by_group.setdefault((entry.section, entry.subsection), []).append(entry.name)
+        columns.setdefault(entry.section, []).append(entry.name)
 
-    assert list(by_group) == [
-        ("exterior", None),
-        ("interior", None),
-        ("interior", "mats"),
-        ("accessory", None),
-        ("accessory", "mechanical"),
-        ("accessory", "documents"),
-    ]
-    assert (len(by_group["exterior", None]), len(by_group["interior", None]), len(by_group["accessory", None])) == (
-        13,
-        11,
-        8,
-    )
-    assert by_group["interior", "mats"] == ["Tapetes de alfombra", "Tapetes de hule"]
-    assert by_group["accessory", "documents"] == [
-        "Póliza de seguro",
-        "Tarjeta de circulación",
-        "Manual del propietario",
-    ]
-    assert len(by_group["accessory", "mechanical"]) == 6
+    # Each column top to bottom as printed, without its heading rows nor the fuel level.
+    assert columns == {
+        "exterior": [
+            "Unidad de luz",
+            "Antena",
+            "Espejos laterales",
+            "Toldo corredizo",
+            "Emblemas",
+            "Llantas (4)",
+            "Tapones de rueda (4)",
+            "Molduras completas",
+            "Tapón de gasolina",
+            "Golpes carrocería",
+            "Claxon",
+            "Manual",
+            "Portadocumentos",
+            "Permiso provisional",
+            "Otras",
+        ],
+        "interior": [
+            "Instrumentos de tablero",
+            "Mecanismos de limp.",
+            "Intermitentes",
+            "Calefacción",
+            "Limpiadores",
+            "Radio / Tipo",
+            "Botones de radio",
+            "Encendedor",
+            "Espejo retrovisor",
+            "Ceniceros / Cinturones",
+            "Plástico alfombra",
+            "Botones de interiores",
+            "Manijas de interiores",
+            "Cristales",
+            "Vestiduras",
+        ],
+        "accessory": [
+            "Extintor",
+            "Gato",
+            "Maneral de gato",
+            "Llave de ruedas",
+            "Estuche de herramientas",
+            "Triángulo de seguridad",
+            "Llanta de refacción",
+            "Cables p/corriente",
+            "Dado tuerca de seg.",
+            "Tapón de aceite",
+            "Tapón de radiador",
+            "Varilla de aceite",
+            "Filtro de aceite",
+            "Batería (MCA)",
+            "Rines",
+        ],
+    }
+    assert list(columns) == [section.value for section in Section]
+
+
+def test_the_catalog_puts_the_concepts_under_the_headings_of_the_paper_order() -> None:
+    by_heading: dict[str, list[str]] = {}
+    for entry in INVENTORY_CATALOG:
+        if entry.subsection is not None:
+            by_heading.setdefault(f"{entry.section}/{entry.subsection}", []).append(entry.name)
+
+    assert by_heading == {
+        "exterior/documents": ["Manual", "Portadocumentos", "Permiso provisional"],
+        "interior/mats": ["Plástico alfombra"],
+        "accessory/mechanical": [
+            "Tapón de aceite",
+            "Tapón de radiador",
+            "Varilla de aceite",
+            "Filtro de aceite",
+            "Batería (MCA)",
+            "Rines",
+        ],
+    }
     assert [entry.name for entry in INVENTORY_CATALOG if entry.value_type == "text"] == ["Otras"]
-    assert len(INVENTORY_CATALOG) == 43
-    assert {entry.section for entry in INVENTORY_CATALOG} == {section.value for section in Section}
     assert {entry.subsection for entry in INVENTORY_CATALOG} == {None, *(s.value for s in Subsection)}
-    assert len({(entry.section, entry.name) for entry in INVENTORY_CATALOG}) == 43

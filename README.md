@@ -79,7 +79,8 @@ removed, and what it was stays in the audit trail.
   the migrations and mirrored in `app/modules/orders/domain/inventory_catalog.py`; it has no screen.
 - `PUT /orders/{id}/inventory` takes `{"items": [{"concept_id", "present", "note"}]}` and replaces
   the whole inventory of the order. A yes/no concept needs `present`; a text concept carries its
-  value in `note`. Unknown, retired or repeated concepts are refused with a 422.
+  value in `note`. Unknown, retired or repeated concepts are refused with a 422; the answers the
+  order already had about retired concepts stay.
 - `GET /orders` is paged like the catalogs and newest first; it takes `q` (folio number, part of
   the customer's name or of the plates), `status`, `customer_id` and `vehicle_id`. `GET /orders/{id}`
   adds the customer and vehicle summaries, the advisor's name, the inventory, the damage marks
