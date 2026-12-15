@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
     branches: [main]
+  schedule:
+    # Every Monday: a vulnerability may be published in a week without commits.
+    - cron: "0 12 * * 1"
 
 permissions:
   contents: read
@@ -42,3 +45,44 @@ jobs:
       - run: uv sync --frozen
       - name: Quality gate (format, lint, types, dead code, migrations, tests, coverage, openapi)
         run: uv run python scripts/quality.py check
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Known vulnerabilities in the dependencies
+        run: uv run pip-audit --skip-editable
+
+  load:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: qexpress
+          POSTGRES_PASSWORD: qexpress
+          POSTGRES_DB: qexpress
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U qexpress"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql+psycopg://qexpress:qexpress@127.0.0.1:5432/qexpress
+      JWT_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      # A shared machine is slow and uneven: the time limit is loose, a failed request is not forgiven.
+      - name: Load test
+        run: uv run python scripts/load_test.py --users 20 --seconds 30 --max-p95-ms 1500
