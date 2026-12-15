@@ -39,3 +39,29 @@ def test_far_more_requests_than_connections_wait_their_turn_and_none_fails(
     codes = asyncio.run(all_at_once())
 
     assert codes == [200] * 150
+
+
+def test_a_request_that_waits_too_long_for_its_turn_is_told_to_come_back(
+    settings: Settings, small_wait: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(database, "MAX_WAIT_SECONDS", 0.05)
+    app = create_app(settings)
+
+    async def ask_while_every_turn_is_taken() -> tuple[httpx.Response, httpx.Response]:
+        turns = app.state.connection_turns
+        transport = httpx.ASGITransport(app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+            for _ in range(database.MAX_CONNECTIONS):
+                await turns.acquire()
+            busy = await client.get("/api/v1/health")
+            for _ in range(database.MAX_CONNECTIONS):
+                turns.release()
+            return busy, await client.get("/api/v1/health")
+
+    busy, free = asyncio.run(ask_while_every_turn_is_taken())
+
+    assert busy.status_code == 503
+    assert busy.headers["content-type"] == "application/problem+json"
+    assert busy.headers["retry-after"] == "5"
+    assert busy.json()["detail"] == "The system is busy; try again in a moment"
+    assert free.status_code == 200

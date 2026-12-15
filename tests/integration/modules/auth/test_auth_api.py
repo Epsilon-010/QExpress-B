@@ -92,6 +92,23 @@ def test_a_login_answers_the_user_and_sets_both_cookies_out_of_reach_of_scripts(
     assert count(session, LoginAttemptModel) == 0
 
 
+def test_a_login_forgets_the_expired_sessions_and_keeps_the_open_ones(
+    client: TestClient, staff: User, session: Session, new_client: Callable[..., TestClient]
+) -> None:
+    for browser in (client, new_client()):
+        assert login(browser, STAFF_EMAIL).status_code == 200
+    expired, still_open = _tokens(session)
+    expired.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+
+    assert login(new_client(), STAFF_EMAIL).status_code == 200
+
+    kept = {token.id for token in _tokens(session)}
+    assert expired.id not in kept
+    assert still_open.id in kept
+    assert len(kept) == 2
+
+
 def test_a_staff_session_lasts_twelve_hours(client: TestClient, staff: User, session: Session) -> None:
     response = login(client, STAFF_EMAIL)
 

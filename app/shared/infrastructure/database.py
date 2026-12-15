@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from anyio import CancelScope
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import DateTime, Engine, MetaData, Uuid, create_engine, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -43,6 +43,8 @@ class CreatedAt:
 
 
 MAX_CONNECTIONS = 15
+# How long a request waits for a connection before it is told to come back.
+MAX_WAIT_SECONDS = 15.0
 POOL: dict[str, Any] = {"pool_size": MAX_CONNECTIONS, "max_overflow": 0}
 
 
@@ -63,11 +65,19 @@ async def get_session(request: Request) -> AsyncIterator[Session]:
     hold every thread while those that already have a connection need a thread to finish and give it
     back: each side would wait for the other until the pool gives up, 30 seconds later, with a 500.
     """
-    async with request.app.state.connection_turns:
-        session = Session(get_engine(), expire_on_commit=False)
-        try:
-            yield session
-        finally:
-            # Also when the client left: a turn given back without its connection would be a lie.
-            with CancelScope(shield=True):
+    turns: asyncio.Semaphore = request.app.state.connection_turns
+    try:
+        async with asyncio.timeout(MAX_WAIT_SECONDS):
+            await turns.acquire()
+    except TimeoutError:
+        raise HTTPException(503, "The system is busy; try again in a moment", {"Retry-After": "5"}) from None
+    session = Session(get_engine(), expire_on_commit=False)
+    try:
+        yield session
+    finally:
+        # Also when the client left: a turn given back without its connection would be a lie.
+        with CancelScope(shield=True):
+            try:
                 await run_in_threadpool(session.close)
+            finally:
+                turns.release()
