@@ -4,17 +4,21 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, Field, StrictBool
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StrictBool
 
 from app.modules.customers.domain.customer import Customer
 from app.modules.orders.application.use_cases import (
     AddDamageMarkCommand,
+    AddWorkItemCommand,
     CreateOrderCommand,
     OrderDetail,
     OrderSummary,
     TimelineStep,
+    Unchanged,
     UpdateDamageMarkCommand,
     UpdateOrderCommand,
+    UpdateWorkItemCommand,
+    WorkLine,
 )
 from app.modules.orders.domain.damage import MAX_DAMAGE_NOTE_LENGTH, DamageMark, DamageType, DamageView
 from app.modules.orders.domain.inventory import (
@@ -34,9 +38,18 @@ from app.modules.orders.domain.order import (
     FuelLevel,
     OrderStatus,
 )
+from app.modules.orders.domain.work import (
+    MAX_CANCEL_REASON_LENGTH,
+    MAX_QUANTITY,
+    MAX_UNIT_PRICE_CENTS,
+    MAX_WORK_DESCRIPTION_LENGTH,
+    WorkKind,
+    WorkStatus,
+    WorkTotals,
+)
 from app.modules.vehicles.domain.vehicle import Vehicle
 from app.shared.domain.pagination import Page
-from app.shared.infrastructure.http.fields import OPTIONAL_TEXT_PATTERN, Input, OptionalPhone
+from app.shared.infrastructure.http.fields import OPTIONAL_TEXT_PATTERN, REQUIRED_TEXT_PATTERN, Input, OptionalPhone
 
 # Far more than the catalog holds; a bound keeps a request from carrying an endless list.
 MAX_INVENTORY_ITEMS = 500
@@ -54,6 +67,26 @@ InventoryNote = Annotated[str, Field(max_length=MAX_INVENTORY_NOTE_LENGTH, patte
 # A position along one side of a drawing of the car: 0 is one edge and 1 the opposite one.
 Coordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 DamageNote = Annotated[str, Field(max_length=MAX_DAMAGE_NOTE_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
+
+
+def _json_number(value: object) -> object:
+    """Refuse text and booleans where a whole number goes: `"2"` and `true` are not read as numbers.
+
+    JSON has one kind of number, so `2.0` is the whole number 2 and is taken; `2.5` is not.
+    """
+    if isinstance(value, bool | str | bytes):
+        raise ValueError("a number is expected")  # noqa: TRY004 - Pydantic reports a ValueError as a 422
+    return value
+
+
+WorkDescription = Annotated[
+    str, Field(min_length=1, max_length=MAX_WORK_DESCRIPTION_LENGTH, pattern=REQUIRED_TEXT_PATTERN)
+]
+# The limits go first so they are part of the documented integer; the check of the raw value wraps them.
+Quantity = Annotated[int, Field(ge=1, le=MAX_QUANTITY), BeforeValidator(_json_number)]
+# Money in whole cents, never a fraction of one.
+UnitPriceCents = Annotated[int, Field(ge=0, le=MAX_UNIT_PRICE_CENTS), BeforeValidator(_json_number)]
+CancelReason = Annotated[str, Field(min_length=1, max_length=MAX_CANCEL_REASON_LENGTH, pattern=REQUIRED_TEXT_PATTERN)]
 
 
 class OrderCreate(Input):
@@ -187,6 +220,122 @@ class DamageMarkOut(BaseModel):
         )
 
 
+class WorkItemCreate(Input):
+    """A line of the requested work: labor, a part or work done in another workshop.
+
+    `unit_price_cents` is money in whole cents and `quantity` is 1 when missing. The item starts as
+    `pending` in the next position of its order. `worker_id` has to be an active worker (404 when
+    unknown, 409 when inactive). An order holds a limited number of items (409 beyond it).
+    """
+
+    kind: WorkKind
+    description: WorkDescription
+    quantity: Quantity = 1
+    unit_price_cents: UnitPriceCents
+    worker_id: UUID | None = None
+
+    def to_command(self) -> AddWorkItemCommand:
+        return AddWorkItemCommand(
+            kind=self.kind,
+            description=self.description,
+            quantity=self.quantity,
+            unit_price_cents=self.unit_price_cents,
+            worker_id=self.worker_id,
+        )
+
+
+class WorkItemUpdate(Input):
+    """Send only the fields to change; a missing field is left as it is.
+
+    `worker_id` is the one field where `null` is a value: it takes the worker off the item, while
+    leaving `worker_id` out keeps the worker. For the other fields `null` is the same as missing.
+    The status is not changed here, and a finished or cancelled item cannot be edited (409).
+    """
+
+    kind: WorkKind | None = None
+    description: WorkDescription | None = None
+    quantity: Quantity | None = None
+    unit_price_cents: UnitPriceCents | None = None
+    worker_id: UUID | None = None
+
+    def to_command(self) -> UpdateWorkItemCommand:
+        return UpdateWorkItemCommand(
+            kind=self.kind,
+            description=self.description,
+            quantity=self.quantity,
+            unit_price_cents=self.unit_price_cents,
+            worker_id=self.worker_id if "worker_id" in self.model_fields_set else Unchanged.UNCHANGED,
+        )
+
+
+class WorkItemStatusChange(Input):
+    """Work moves forward only: `pending` to `in_progress` to `done`, or `pending` straight to `done`.
+
+    A `pending` or `in_progress` item is cancelled with a `reason`, which only a cancellation takes.
+    `done` and `cancelled` are final. A move that is not allowed, a cancellation without reason and
+    a reason without cancellation are a 409.
+    """
+
+    status: WorkStatus
+    reason: CancelReason | None = None
+
+
+class WorkItemOut(BaseModel):
+    """`total_cents` is `quantity` times `unit_price_cents`. `worker_name` comes with `worker_id`."""
+
+    id: UUID
+    kind: WorkKind
+    description: str
+    quantity: int
+    unit_price_cents: int
+    total_cents: int
+    status: WorkStatus
+    worker_id: UUID | None
+    worker_name: str | None
+    position: int
+    cancel_reason: str | None
+    created_at: datetime
+
+    @classmethod
+    def from_domain(cls, line: WorkLine) -> Self:
+        item = line.item
+        return cls(
+            id=item.id,
+            kind=item.kind,
+            description=item.description,
+            quantity=item.quantity,
+            unit_price_cents=item.unit_price_cents,
+            total_cents=item.total_cents,
+            status=item.status,
+            worker_id=item.worker_id,
+            worker_name=line.worker_name,
+            position=item.position,
+            cancel_reason=item.cancel_reason,
+            created_at=item.created_at,
+        )
+
+
+class OrderTotalsOut(BaseModel):
+    """The three totals of the paper form, in cents: parts (Ref.), labor (M.O.) and other workshops (T.O.T.).
+
+    They add the work items of each kind; cancelled items do not count. `total_cents` is their sum.
+    """
+
+    parts_cents: int
+    labor_cents: int
+    outsourced_cents: int
+    total_cents: int
+
+    @classmethod
+    def from_domain(cls, totals: WorkTotals) -> Self:
+        return cls(
+            parts_cents=totals.parts_cents,
+            labor_cents=totals.labor_cents,
+            outsourced_cents=totals.outsourced_cents,
+            total_cents=totals.total_cents,
+        )
+
+
 class InventoryConceptOut(BaseModel):
     id: UUID
     section: Section
@@ -283,7 +432,10 @@ class StatusChangeOut(BaseModel):
 
 
 class OrderOut(BaseModel):
-    """`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first."""
+    """`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first.
+
+    `work_items` go by `position` and `totals` adds them by kind.
+    """
 
     id: UUID
     folio_number: int
@@ -303,6 +455,8 @@ class OrderOut(BaseModel):
     notes: str | None
     inventory: list[InventoryItemOut]
     damage_marks: list[DamageMarkOut]
+    work_items: list[WorkItemOut]
+    totals: OrderTotalsOut
     status_history: list[StatusChangeOut]
     created_at: datetime
 
@@ -328,6 +482,8 @@ class OrderOut(BaseModel):
             notes=order.notes,
             inventory=[InventoryItemOut.from_domain(item) for item in detail.inventory],
             damage_marks=[DamageMarkOut.from_domain(mark) for mark in detail.damage_marks],
+            work_items=[WorkItemOut.from_domain(line) for line in detail.work_items],
+            totals=OrderTotalsOut.from_domain(detail.totals),
             status_history=[StatusChangeOut.from_domain(step) for step in detail.history],
             created_at=order.created_at,
         )

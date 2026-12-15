@@ -1,6 +1,7 @@
-"""Service orders: the reception of a vehicle, its inventory and its damage diagram. Admin and staff use them.
+"""Service orders: the reception of a vehicle, its inventory, its damage diagram and its requested work.
 
-Orders are never deleted; a damage mark can be removed while its order is open.
+Admin and staff use them. Orders and work items are never deleted (a work item is cancelled with a
+reason); a damage mark can be removed while its order is open.
 """
 
 from typing import Annotated
@@ -11,6 +12,8 @@ from fastapi import APIRouter, Depends, Query
 from app.modules.auth.infrastructure.dependencies import require_role
 from app.modules.orders.application.use_cases import (
     AddDamageMark,
+    AddWorkItem,
+    ChangeWorkItemStatus,
     CreateOrder,
     GetOrder,
     ListInventoryConcepts,
@@ -19,10 +22,13 @@ from app.modules.orders.application.use_cases import (
     ReplaceInventory,
     UpdateDamageMark,
     UpdateOrder,
+    UpdateWorkItem,
 )
 from app.modules.orders.domain.order import OrderStatus
 from app.modules.orders.infrastructure.dependencies import (
     get_add_damage_mark,
+    get_add_work_item,
+    get_change_work_item_status,
     get_create_order,
     get_get_order,
     get_list_inventory_concepts,
@@ -31,6 +37,7 @@ from app.modules.orders.infrastructure.dependencies import (
     get_replace_inventory,
     get_update_damage_mark,
     get_update_order,
+    get_update_work_item,
 )
 from app.modules.orders.infrastructure.schemas import (
     DamageMarkCreate,
@@ -42,6 +49,10 @@ from app.modules.orders.infrastructure.schemas import (
     OrderOut,
     OrderPage,
     OrderUpdate,
+    WorkItemCreate,
+    WorkItemOut,
+    WorkItemStatusChange,
+    WorkItemUpdate,
 )
 from app.modules.users.domain.user import Role, User
 from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageLimit, PageOffset, SearchText
@@ -151,3 +162,38 @@ def remove_damage_mark(
 ) -> None:
     """Take a mark off the diagram. What it was stays in the audit trail."""
     use_case(actor.id, order_id, mark_id)
+
+
+@router.post("/{order_id}/work-items", status_code=201, responses=problem_responses(404, 409))
+def add_work_item(
+    order_id: UUID,
+    body: WorkItemCreate,
+    actor: Actor,
+    use_case: Annotated[AddWorkItem, Depends(get_add_work_item)],
+) -> WorkItemOut:
+    """Add a line to the requested work. It starts as `pending`, in the next position of its order."""
+    return WorkItemOut.from_domain(use_case(actor.id, order_id, body.to_command()))
+
+
+@router.patch("/{order_id}/work-items/{item_id}", responses=problem_responses(404, 409))
+def update_work_item(
+    order_id: UUID,
+    item_id: UUID,
+    body: WorkItemUpdate,
+    actor: Actor,
+    use_case: Annotated[UpdateWorkItem, Depends(get_update_work_item)],
+) -> WorkItemOut:
+    """Correct a work item or change who does it; a `null` `worker_id` takes the worker off."""
+    return WorkItemOut.from_domain(use_case(actor.id, order_id, item_id, body.to_command()))
+
+
+@router.post("/{order_id}/work-items/{item_id}/status", responses=problem_responses(404, 409))
+def change_work_item_status(
+    order_id: UUID,
+    item_id: UUID,
+    body: WorkItemStatusChange,
+    actor: Actor,
+    use_case: Annotated[ChangeWorkItemStatus, Depends(get_change_work_item_status)],
+) -> WorkItemOut:
+    """Move a work item forward, or cancel it with a reason. `done` and `cancelled` are final."""
+    return WorkItemOut.from_domain(use_case(actor.id, order_id, item_id, body.status, body.reason))

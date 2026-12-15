@@ -1,4 +1,4 @@
-from app.shared.domain.errors import InvalidValueError, NotFoundError
+from app.shared.domain.errors import ConflictError, InvalidValueError, NotFoundError
 
 
 class InvalidWorkerNameError(InvalidValueError):
@@ -11,3 +11,7 @@ class InvalidSpecialtyError(InvalidValueError):
 
 class WorkerNotFoundError(NotFoundError):
     detail = "Worker not found"
+
+
+class WorkerInactiveError(ConflictError):
+    detail = "That worker is inactive"

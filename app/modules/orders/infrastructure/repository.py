@@ -10,11 +10,13 @@ from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
 from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
     OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
+    OrderWorkItemModel,
     ServiceOrderModel,
 )
 from app.shared.domain.pagination import Page
@@ -79,6 +81,22 @@ def _to_mark(model: OrderDamageMarkModel) -> DamageMark:
         y=model.y,
         damage_type=DamageType(model.damage_type),
         note=model.note,
+        created_at=model.created_at.astimezone(UTC),
+    )
+
+
+def _to_work_item(model: OrderWorkItemModel) -> WorkItem:
+    return WorkItem(
+        id=model.id,
+        order_id=model.order_id,
+        kind=WorkKind(model.kind),
+        description=model.description,
+        quantity=model.quantity,
+        unit_price_cents=model.unit_price_cents,
+        status=WorkStatus(model.status),
+        worker_id=model.worker_id,
+        position=model.position,
+        cancel_reason=model.cancel_reason,
         created_at=model.created_at.astimezone(UTC),
     )
 
@@ -288,6 +306,57 @@ class SqlAlchemyOrderRepository:
     def remove_damage_mark(self, mark_id: UUID) -> None:
         # The row goes away; what the mark was stays in the audit trail.
         self._session.execute(delete(OrderDamageMarkModel).where(OrderDamageMarkModel.id == mark_id))
+
+    def _work_row(self, item_id: UUID) -> OrderWorkItemModel | None:
+        statement = select(OrderWorkItemModel).where(OrderWorkItemModel.id == item_id)
+        return self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+
+    def work_items(self, order_id: UUID) -> list[WorkItem]:
+        statement = (
+            select(OrderWorkItemModel)
+            .where(OrderWorkItemModel.order_id == order_id)
+            .order_by(OrderWorkItemModel.position)
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_work_item(model) for model in rows]
+
+    def count_work_items(self, order_id: UUID) -> int:
+        statement = select(func.count()).select_from(OrderWorkItemModel)
+        return self._session.scalar(statement.where(OrderWorkItemModel.order_id == order_id)) or 0
+
+    def get_work_item(self, order_id: UUID, item_id: UUID) -> WorkItem | None:
+        model = self._work_row(item_id)
+        return _to_work_item(model) if model is not None and model.order_id == order_id else None
+
+    def add_work_item(self, item: WorkItem) -> None:
+        self._session.add(
+            OrderWorkItemModel(
+                id=item.id,
+                order_id=item.order_id,
+                kind=item.kind.value,
+                description=item.description,
+                quantity=item.quantity,
+                unit_price_cents=item.unit_price_cents,
+                status=item.status.value,
+                worker_id=item.worker_id,
+                position=item.position,
+                cancel_reason=item.cancel_reason,
+                created_at=item.created_at,
+            )
+        )
+        self._session.flush()
+
+    def update_work_item(self, item: WorkItem) -> None:
+        model = self._work_row(item.id)
+        assert model is not None, "update_work_item() is called for an item that was just read"
+        model.kind = item.kind.value
+        model.description = item.description
+        model.quantity = item.quantity
+        model.unit_price_cents = item.unit_price_cents
+        model.status = item.status.value
+        model.worker_id = item.worker_id
+        model.cancel_reason = item.cancel_reason
+        self._session.flush()
 
 
 class SqlAlchemyInventoryCatalog:

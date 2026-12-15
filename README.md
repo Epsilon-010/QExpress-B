@@ -50,8 +50,9 @@ list, create, read and update routes and no delete: a worker is deactivated with
 
 ## Service orders
 
-`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Orders are never
-deleted; only a damage mark can be removed, and what it was stays in the audit trail.
+`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Orders and work items
+are never deleted (a work item is cancelled with a reason); only a damage mark can be removed, and
+what it was stays in the audit trail.
 
 - `POST /orders` receives a vehicle: `customer_id` and `vehicle_id` are required and the vehicle has to
   belong to that customer (409 otherwise; 404 when either does not exist). The caller becomes the
@@ -73,7 +74,8 @@ deleted; only a damage mark can be removed, and what it was stays in the audit t
 - `GET /orders` is paged like the catalogs and newest first; it takes `q` (folio number, part of
   the customer's name or of the plates), `status`, `customer_id` and `vehicle_id`. `GET /orders/{id}`
   adds the customer and vehicle summaries, the advisor's name, the inventory, the damage marks
-  (`damage_marks`, oldest first) and the timeline.
+  (`damage_marks`, oldest first), the requested work (`work_items`, by `position`), its `totals`
+  and the timeline.
 - `POST /orders/{id}/damage-marks` takes `{"view", "x", "y", "damage_type", "note"}` and marks a
   damage the vehicle already has on one of the five views of the car (`left`, `right`, `top`,
   `front`, `rear`). `x` and `y` are the position on that view, from 0 to 1, so the mark can be drawn
@@ -82,8 +84,32 @@ deleted; only a damage mark can be removed, and what it was stays in the audit t
 - `PATCH /orders/{id}/damage-marks/{mark_id}` changes `damage_type` and `note` (an empty string
   clears the note); the view and the position are not editable. `DELETE` on the same path removes
   the mark (204). A mark of another order answers 404, and a delivered or cancelled order 409.
-- Every create, update, inventory replacement and change to a damage mark writes its audit entry,
-  with the order id, in the same transaction.
+- `POST /orders/{id}/work-items` takes `{"kind", "description", "quantity", "unit_price_cents",
+  "worker_id"}` and adds a line to the requested work. `kind` is `labor`, `part` or `outsourced`;
+  the description is required (300 characters); `quantity` is a whole number from 1 to 9999 (1 when
+  missing); `unit_price_cents` is money in whole cents, from 0 to 99,999,999, never a decimal
+  number. The item starts as `pending` in the next `position` of its order (1, 2, 3...). An order
+  holds at most 200 items, cancelled ones included (409 beyond that).
+- `worker_id` is optional and has to be an active worker: 404 when unknown, 409 when inactive. A
+  worker deactivated later stays on the items it already has. The answer carries `worker_name` and
+  `total_cents` (`quantity` times `unit_price_cents`).
+- `PATCH /orders/{id}/work-items/{item_id}` changes `kind`, `description`, `quantity`,
+  `unit_price_cents` and `worker_id`. A missing field is left as it is, and so is a `null` one,
+  except `worker_id`: `null` takes the worker off the item. A `done` or `cancelled` item cannot be
+  edited (409).
+- `POST /orders/{id}/work-items/{item_id}/status` takes `{"status", "reason"}`. Work moves forward
+  only: `pending` to `in_progress` to `done`, or `pending` straight to `done`. A `pending` or
+  `in_progress` item is cancelled with a `reason` (300 characters, kept in `cancel_reason`); only a
+  cancellation takes one. `done` and `cancelled` are final. A move that is not allowed, a
+  cancellation without reason and a reason without cancellation answer 409. There is no route to
+  delete a work item.
+- `totals` holds the three totals of the paper form in cents: `parts_cents` (Ref.), `labor_cents`
+  (M.O.) and `outsourced_cents` (T.O.T.), plus their sum `total_cents`. They add the items of each
+  kind, are computed on every read and never stored; cancelled items do not count.
+- A work item of another order answers 404, and a delivered or cancelled order 409.
+- Every create, update, inventory replacement and change to a damage mark or to a work item writes
+  its audit entry, with the order id, in the same transaction. For a work item the action is
+  `create`, `update`, `assign` (a change of worker alone), `status_change` or `cancel`.
 
 ## Commands
 

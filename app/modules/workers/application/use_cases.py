@@ -1,11 +1,12 @@
 """Use cases of the workers catalog. Admin and staff reach all of them."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditAction
-from app.modules.workers.domain.errors import WorkerNotFoundError
+from app.modules.workers.domain.errors import WorkerInactiveError, WorkerNotFoundError
 from app.modules.workers.domain.ports import WorkerRepository
 from app.modules.workers.domain.worker import AUDIT_ENTITY, Worker, normalize_name, normalize_specialty
 from app.shared.application.fields import changed, given
@@ -110,3 +111,23 @@ class UpdateWorker:
                 )
                 self._uow.commit()
         return updated
+
+
+class WorkerLookup:
+    """Read access other modules use to refer to a worker (the orders module, for who does a work item)."""
+
+    def __init__(self, workers: WorkerRepository) -> None:
+        self._workers = workers
+
+    def assignable(self, worker_id: UUID) -> Worker:
+        """The worker, when work can be given to it: it exists and is active."""
+        worker = self._workers.get(worker_id)
+        if worker is None:
+            raise WorkerNotFoundError
+        if not worker.is_active:
+            raise WorkerInactiveError
+        return worker
+
+    def find_many(self, worker_ids: Collection[UUID]) -> list[Worker]:
+        """The workers with those ids, active or not, in no particular order."""
+        return self._workers.get_many(worker_ids)

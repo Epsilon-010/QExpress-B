@@ -17,10 +17,15 @@ from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRe
 from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddDamageMarkCommand,
+    AddWorkItem,
+    AddWorkItemCommand,
+    ChangeWorkItemStatus,
     CreateOrder,
     CreateOrderCommand,
     OrderDetails,
     RemoveDamageMark,
+    UpdateWorkItem,
+    UpdateWorkItemCommand,
 )
 from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
@@ -33,11 +38,13 @@ from app.modules.orders.domain.order import (
     ServiceOrder,
     StatusChange,
 )
+from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
     OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
+    OrderWorkItemModel,
     ServiceOrderModel,
 )
 from app.modules.orders.infrastructure.repository import SqlAlchemyInventoryCatalog, SqlAlchemyOrderRepository
@@ -46,8 +53,10 @@ from app.modules.users.domain.user import User
 from app.modules.users.infrastructure.repository import SqlAlchemyUserRepository
 from app.modules.vehicles.application.use_cases import VehicleLookup
 from app.modules.vehicles.infrastructure.repository import SqlAlchemyVehicleRepository
+from app.modules.workers.application.use_cases import WorkerLookup
+from app.modules.workers.infrastructure.repository import SqlAlchemyWorkerRepository
 from app.shared.infrastructure.unit_of_work import SqlAlchemyUnitOfWork
-from tests.integration.modules.support import count, store_customer, store_vehicle, stored_row
+from tests.integration.modules.support import count, store_customer, store_vehicle, store_worker, stored_row
 
 RECEIVED = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 
@@ -473,7 +482,8 @@ def _create_order(session: Session, audit: AuditTrail | None = None) -> CreateOr
     orders = SqlAlchemyOrderRepository(session)
     customers = CustomerLookup(SqlAlchemyCustomerRepository(session))
     vehicles = VehicleLookup(SqlAlchemyVehicleRepository(session))
-    details = OrderDetails(orders, customers, vehicles, UserLookup(SqlAlchemyUserRepository(session)))
+    users, workers = UserLookup(SqlAlchemyUserRepository(session)), WorkerLookup(SqlAlchemyWorkerRepository(session))
+    details = OrderDetails(orders, customers, vehicles, users, workers)
     return CreateOrder(
         SqlAlchemyUnitOfWork(session), orders, customers, vehicles, details, audit or build_audit_trail(session)
     )
@@ -561,3 +571,155 @@ def test_an_audit_entry_can_only_name_an_order_that_exists(session: Session, adm
     with pytest.raises(IntegrityError, match="fk_audit_log_order_id_service_orders"):
         session.flush()
     session.rollback()
+
+
+def _work(order_id: UUID, position: int, **fields: object) -> WorkItem:
+    values: dict[str, object] = {
+        "kind": WorkKind.LABOR,
+        "description": "Change the brake pads",
+        "quantity": 1,
+        "unit_price_cents": 45_000,
+        "status": WorkStatus.PENDING,
+        "worker_id": None,
+        "cancel_reason": None,
+        "created_at": RECEIVED,
+    } | fields
+    return WorkItem(id=uuid4(), order_id=order_id, position=position, **values)  # type: ignore[arg-type]  # known fields
+
+
+def test_work_items_round_trip_and_are_read_by_position_for_their_order_only(world: World, session: Session) -> None:
+    order, other = world.stored(1), world.stored(2)
+    worker = store_worker(session)
+    third = _work(order.id, 3, kind=WorkKind.OUTSOURCED, quantity=9999, unit_price_cents=99_999_999)
+    second = _work(order.id, 2, status=WorkStatus.CANCELLED, cancel_reason="No longer wanted")
+    first = _work(order.id, 1, kind=WorkKind.PART, description="Brake pads", quantity=2, worker_id=worker.id)
+    first = replace(first, created_at=RECEIVED + timedelta(minutes=5))
+    foreign = _work(other.id, 1, unit_price_cents=0)
+
+    for item in (third, foreign, first, second):
+        world.orders.add_work_item(item)
+    session.commit()
+
+    assert world.orders.work_items(order.id) == [first, second, third]
+    assert world.orders.work_items(other.id) == [foreign]
+    assert world.orders.work_items(uuid4()) == []
+    assert (world.orders.count_work_items(order.id), world.orders.count_work_items(other.id)) == (3, 1)
+    assert world.orders.count_work_items(uuid4()) == 0
+    assert world.orders.get_work_item(order.id, first.id) == first
+    assert world.orders.get_work_item(other.id, first.id) is None
+    assert world.orders.get_work_item(order.id, uuid4()) is None
+    row = stored_row(session, OrderWorkItemModel, first.id)
+    assert row is not None
+    assert (row.order_id, row.kind, row.description, row.quantity, row.unit_price_cents) == (
+        order.id,
+        "part",
+        "Brake pads",
+        2,
+        45_000,
+    )
+    assert (row.status, row.worker_id, row.position, row.cancel_reason, row.created_at) == (
+        "pending",
+        worker.id,
+        1,
+        None,
+        RECEIVED + timedelta(minutes=5),
+    )
+
+
+def test_updating_a_work_item_saves_what_can_change_and_leaves_its_order_and_position(
+    world: World, session: Session
+) -> None:
+    order, other = world.stored(1), world.stored(2)
+    worker = store_worker(session)
+    item, kept = _work(order.id, 1), _work(order.id, 2)
+    world.orders.add_work_item(item)
+    world.orders.add_work_item(kept)
+    session.commit()
+    changed = replace(
+        item,
+        kind=WorkKind.PART,
+        description="Brake pads",
+        quantity=2,
+        unit_price_cents=35_000,
+        status=WorkStatus.CANCELLED,
+        worker_id=worker.id,
+        cancel_reason="No longer wanted",
+    )
+
+    world.orders.update_work_item(replace(changed, order_id=other.id, position=9, created_at=RECEIVED + timedelta(1)))
+    session.commit()
+
+    assert world.orders.work_items(order.id) == [changed, kept]
+    assert world.orders.work_items(other.id) == []
+
+
+def test_the_database_refuses_work_items_that_break_its_rules(world: World, session: Session) -> None:
+    order = world.stored(1)
+    world.orders.add_work_item(_work(order.id, 1))
+    session.commit()
+    broken: list[tuple[dict[str, object], str]] = [
+        ({"kind": "paint"}, "ck_order_work_items_kind"),
+        ({"status": "paused"}, "ck_order_work_items_status"),
+        ({"quantity": 0}, "ck_order_work_items_quantity"),
+        ({"quantity": 10_000}, "ck_order_work_items_quantity"),
+        ({"unit_price_cents": -1}, "ck_order_work_items_unit_price_cents"),
+        ({"unit_price_cents": 100_000_000}, "ck_order_work_items_unit_price_cents"),
+        ({"status": "cancelled"}, "ck_order_work_items_cancel_reason"),
+        ({"status": "done", "cancel_reason": "No longer wanted"}, "ck_order_work_items_cancel_reason"),
+        ({"cancel_reason": "No longer wanted"}, "ck_order_work_items_cancel_reason"),
+        ({"position": 1}, "uq_order_work_items_order_id"),
+        ({"order_id": uuid4()}, "fk_order_work_items_order_id_service_orders"),
+        ({"worker_id": uuid4()}, "fk_order_work_items_worker_id_workers"),
+    ]
+
+    for fields, constraint in broken:
+        values: dict[str, object] = {
+            "order_id": order.id,
+            "kind": "labor",
+            "description": "Brakes",
+            "quantity": 1,
+            "unit_price_cents": 100,
+            "status": "pending",
+            "position": 2,
+        } | fields
+        session.add(OrderWorkItemModel(**values))
+        with pytest.raises(IntegrityError, match=constraint):
+            session.flush()
+        session.rollback()
+
+    assert count(session, OrderWorkItemModel) == 1
+
+
+def test_a_work_item_change_is_not_stored_when_its_audit_entry_cannot_be_written(
+    world: World, session: Session, engine: Engine, admin: User
+) -> None:
+    class BrokenRecorder:
+        def record(self, entry: AuditEntry) -> None:
+            raise RuntimeError("audit storage is down")
+
+        def has_activity(self, user_id: object) -> bool:
+            return False
+
+    order = world.stored(1)
+    worker = store_worker(session)
+    kept = _work(order.id, 1)
+    world.orders.add_work_item(kept)
+    session.commit()
+    broken = BrokenRecorder()
+    uow, audit = SqlAlchemyUnitOfWork(session), AuditTrail(broken, broken)
+    workers = WorkerLookup(SqlAlchemyWorkerRepository(session))
+    labor = AddWorkItemCommand(kind=WorkKind.LABOR, description="Oil change", unit_price_cents=100)
+
+    with pytest.raises(RuntimeError, match="audit storage is down"):
+        AddWorkItem(uow, world.orders, workers, audit)(admin.id, order.id, labor)
+    with pytest.raises(RuntimeError, match="audit storage is down"):
+        UpdateWorkItem(uow, world.orders, workers, audit)(
+            admin.id, order.id, kept.id, UpdateWorkItemCommand(quantity=5, worker_id=worker.id)
+        )
+    with pytest.raises(RuntimeError, match="audit storage is down"):
+        ChangeWorkItemStatus(uow, world.orders, workers, audit)(admin.id, order.id, kept.id, WorkStatus.DONE)
+
+    with Session(engine) as another:
+        [row] = another.scalars(select(OrderWorkItemModel))
+        assert (row.id, row.quantity, row.worker_id, row.status) == (kept.id, 1, None, "pending")
+        assert count(another, AuditLogModel) == 0

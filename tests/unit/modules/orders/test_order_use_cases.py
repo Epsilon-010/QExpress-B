@@ -35,6 +35,8 @@ from app.modules.users.domain.user import Role, User
 from app.modules.vehicles.application.use_cases import VehicleLookup
 from app.modules.vehicles.domain.errors import VehicleNotFoundError
 from app.modules.vehicles.domain.vehicle import Vehicle
+from app.modules.workers.application.use_cases import WorkerLookup
+from app.modules.workers.domain.worker import Worker
 from app.shared.domain.errors import InvalidValueError
 from tests.unit.modules.fakes import (
     FakeUnitOfWork,
@@ -45,6 +47,7 @@ from tests.unit.modules.fakes import (
     InMemoryOrders,
     InMemoryUsers,
     InMemoryVehicles,
+    InMemoryWorkers,
     audit_trail,
 )
 
@@ -70,6 +73,7 @@ class World:
     customers: InMemoryCustomers = field(default_factory=InMemoryCustomers)
     vehicles: InMemoryVehicles = field(default_factory=InMemoryVehicles)
     users: InMemoryUsers = field(default_factory=InMemoryUsers)
+    workers: InMemoryWorkers = field(default_factory=InMemoryWorkers)
     catalog: InMemoryInventoryCatalog = field(default_factory=InMemoryInventoryCatalog)
     log: InMemoryAuditLog = field(default_factory=InMemoryAuditLog)
     clock: FixedClock = field(default_factory=FixedClock)
@@ -116,10 +120,19 @@ class World:
         self.vehicles.add(vehicle)
         return vehicle
 
+    def new_worker(self, name: str = "Worker 1", *, is_active: bool = True) -> Worker:
+        worker = Worker(id=uuid4(), name=name, phone=None, specialty=None, is_active=is_active, created_at=CREATED)
+        self.workers.add(worker)
+        return worker
+
     @property
     def details(self) -> OrderDetails:
         return OrderDetails(
-            self.orders, CustomerLookup(self.customers), VehicleLookup(self.vehicles), UserLookup(self.users)
+            self.orders,
+            CustomerLookup(self.customers),
+            VehicleLookup(self.vehicles),
+            UserLookup(self.users),
+            WorkerLookup(self.workers),
         )
 
     def create(self, **overrides: object) -> OrderDetail:
