@@ -90,11 +90,18 @@ class OrderRepository(Protocol):
         """Save what can change in an existing work item; its order and its position stay."""
 
     def notifications(self, order_id: UUID) -> list[OrderNotification]:
-        """The notices given to the customer of the order, oldest first."""
+        """The notices given to the customer of the order, cancelled ones included, oldest first."""
 
-    def count_notifications(self, order_id: UUID) -> int: ...
+    def count_notifications(self, order_id: UUID) -> int:
+        """How many notices the order has, cancelled ones included."""
+
+    def get_notification(self, order_id: UUID, notification_id: UUID) -> OrderNotification | None:
+        """The notice, only when it belongs to that order."""
 
     def add_notification(self, notification: OrderNotification) -> None: ...
+
+    def update_notification(self, notification: OrderNotification) -> None:
+        """Save the cancellation of an existing notice; nothing else of it changes."""
 
     def payments(self, order_id: UUID) -> list[Payment]:
         """The payments of the order, cancelled ones included, oldest first."""

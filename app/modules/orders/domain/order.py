@@ -178,6 +178,10 @@ class ServiceOrder:
             raise NoticeBeforeFinishedError
         return replace(self, status=OrderStatus.NOTIFIED)
 
+    def without_notices(self) -> Self:
+        """The order once no notice stands: a notified one is only finished again, any other stays."""
+        return replace(self, status=OrderStatus.FINISHED) if self.status is OrderStatus.NOTIFIED else self
+
     def tracking_snapshot(self) -> dict[str, object]:
         """What the audit trail tells of the link: when it was generated. The token opens the order, so it stays out."""
         return {"tracking_token_created_at": None if self.tracking is None else iso(self.tracking.created_at)}

@@ -26,6 +26,12 @@ def vehicle(session: Session, customer: Customer) -> Vehicle:
 
 
 @pytest.fixture
+def spare_vehicle(session: Session, customer: Customer) -> Vehicle:
+    """Another vehicle of the same customer, for a test that needs two open orders."""
+    return store_vehicle(session, customer.id, color="blue", plates="DEF4560")
+
+
+@pytest.fixture
 def concurrent_app(settings: Settings, engine: Engine, clean_database: None) -> FastAPI:
     """The app with one database session per request, as in production, so requests really overlap."""
 

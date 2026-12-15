@@ -182,8 +182,9 @@ ROUTES: list[tuple[str, dict[str, object]]] = [
     ("notifications", {"channel": "call"}),
     ("payments", CASH),
     (f"payments/{uuid4()}/cancel", {"reason": "Typed twice"}),
+    (f"notifications/{uuid4()}/cancel", {"reason": "Typed twice"}),
 ]
-ROUTE_IDS = ["status", "notify", "pay", "cancel-payment"]
+ROUTE_IDS = ["status", "notify", "pay", "cancel-payment", "cancel-notice"]
 
 
 @pytest.mark.parametrize("route", ROUTES, ids=ROUTE_IDS)
@@ -475,6 +476,8 @@ def test_notifying_a_finished_order_stores_the_notice_moves_it_to_notified_and_a
         "notified_at": "2026-12-14T11:30:00Z",
         "notified_by": str(admin.id),
         "notified_by_name": "Admin 1",
+        "cancelled_at": None,
+        "cancel_reason": None,
     }
     assert (step["from_status"], step["to_status"], step["changed_at"], step["note"]) == (
         "finished",

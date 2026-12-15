@@ -105,6 +105,10 @@ class PaymentNotFoundError(NotFoundError):
     detail = "Payment not found"
 
 
+class NotificationNotFoundError(NotFoundError):
+    detail = "Notice not found"
+
+
 class TooManyWorkItemsError(ConflictError):
     detail = "This order already has the most work items allowed"
 
@@ -169,6 +173,10 @@ class NoticeOutsideStayError(ConflictError):
 
 class TooManyNotificationsError(ConflictError):
     detail = "This order already has the most notices allowed"
+
+
+class NotificationAlreadyCancelledError(ConflictError):
+    detail = "That notice is already cancelled"
 
 
 class OrderCancelledError(ConflictError):

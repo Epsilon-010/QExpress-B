@@ -193,7 +193,7 @@ class NotificationCreate(Input):
 
     `phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is
     now when missing; it cannot be before the reception nor in the future (409). An order holds a
-    limited number of notices (409 beyond it).
+    limited number of notices, cancelled ones included (409 beyond it).
     """
 
     channel: NotificationChannel
@@ -202,6 +202,12 @@ class NotificationCreate(Input):
 
     def to_command(self) -> RecordNotificationCommand:
         return RecordNotificationCommand(channel=self.channel, phone=self.phone, notified_at=self.notified_at)
+
+
+class NotificationCancel(Input):
+    """Why the notice is cancelled. A notice is cancelled once (409 after that) and never deleted."""
+
+    reason: CancelReason
 
 
 class PaymentCreate(Input):
@@ -226,12 +232,16 @@ class PaymentCancel(Input):
 
 
 class NotificationOut(BaseModel):
+    """`cancelled_at` and `cancel_reason` come together, only on a cancelled notice."""
+
     id: UUID
     channel: NotificationChannel
     phone: str
     notified_at: datetime
     notified_by: UUID
     notified_by_name: str
+    cancelled_at: datetime | None
+    cancel_reason: str | None
 
     @classmethod
     def from_domain(cls, line: NotificationLine) -> Self:
@@ -243,13 +253,15 @@ class NotificationOut(BaseModel):
             notified_at=notification.notified_at,
             notified_by=notification.notified_by,
             notified_by_name=line.notified_by_name,
+            cancelled_at=notification.cancelled_at,
+            cancel_reason=notification.cancel_reason,
         )
 
 
 class StorageOut(BaseModel):
     """The storage of a vehicle that is not picked up, computed on every read and never stored.
 
-    `free_until` is three days after the first notice (null without a notice). Each day that
+    `free_until` is three days after the first notice that is not cancelled (null without one). Each day that
     starts after it is charged, up to the delivery, the cancellation or, for a vehicle still in
     the workshop, now.
     """

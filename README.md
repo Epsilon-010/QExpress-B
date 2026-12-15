@@ -134,7 +134,7 @@ removed, and what it was stays in the audit trail.
 
 ### Status, notices and payments
 
-These four routes answer with the whole order and take its row lock, so two requests on one order
+These routes answer with the whole order and take its row lock, so two requests on one order
 wait for each other. An unknown order answers 404.
 
 - `POST /orders/{id}/status` takes `{"status", "note"}`. Among `received`, `diagnosing`,
@@ -155,8 +155,13 @@ wait for each other. An unknown order answers 404.
   `notified`, with its step of the timeline. An order holds at most 50 notices (409 beyond that).
   The audit trail gets a `create` of `order_notification` and, when the order moved, its
   `status_change`.
+- `POST /orders/{id}/notifications/{notification_id}/cancel` takes `{"reason"}` (300 characters) and
+  cancels a notice written down by mistake, in any status of its order: it stays listed with
+  `cancelled_at` and `cancel_reason` and no longer counts for the storage, though it keeps its place
+  among the 50. When no other notice stands, a `notified` order goes back to `finished` with its step
+  of the timeline. A notice of another order answers 404 and one already cancelled 409.
 - `storage` is `{"free_until", "days_charged", "fee_cents"}`: three free days after the first
-  notice (the earliest `notified_at`), then 15,000 cents for each day that starts, up to
+  notice (the earliest `notified_at` that is not cancelled), then 15,000 cents for each day that starts, up to
   `delivered_at`, to the cancellation or, for a vehicle still in the workshop, to now. Without a
   notice it is `null`, 0 and 0. It is computed on every read from constants in
   `app/modules/orders/domain/notification.py` and never stored.

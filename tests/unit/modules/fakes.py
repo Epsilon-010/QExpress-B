@@ -403,7 +403,14 @@ class InMemoryOrders:
     def count_notifications(self, order_id: UUID) -> int:
         return len(self.notifications(order_id))
 
+    def get_notification(self, order_id: UUID, notification_id: UUID) -> OrderNotification | None:
+        notice = self.notices.get(notification_id)
+        return notice if notice is not None and notice.order_id == order_id else None
+
     def add_notification(self, notification: OrderNotification) -> None:
+        self.notices[notification.id] = notification
+
+    def update_notification(self, notification: OrderNotification) -> None:
         self.notices[notification.id] = notification
 
     def payments(self, order_id: UUID) -> list[Payment]:

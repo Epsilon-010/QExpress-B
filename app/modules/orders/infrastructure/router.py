@@ -15,6 +15,7 @@ from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddPayment,
     AddWorkItem,
+    CancelNotification,
     CancelPayment,
     ChangeOrderStatus,
     ChangeWorkItemStatus,
@@ -35,6 +36,7 @@ from app.modules.orders.infrastructure.dependencies import (
     get_add_damage_mark,
     get_add_payment,
     get_add_work_item,
+    get_cancel_notification,
     get_cancel_payment,
     get_change_order_status,
     get_change_work_item_status,
@@ -56,6 +58,7 @@ from app.modules.orders.infrastructure.schemas import (
     DamageMarkUpdate,
     InventoryConceptList,
     InventoryReplace,
+    NotificationCancel,
     NotificationCreate,
     OrderCreate,
     OrderOut,
@@ -234,6 +237,21 @@ def record_notification(
 ) -> OrderOut:
     """Write down that the customer was told the vehicle is ready. A `finished` order becomes `notified`."""
     return OrderOut.from_domain(use_case(actor.id, order_id, body.to_command()))
+
+
+@router.post("/{order_id}/notifications/{notification_id}/cancel", responses=problem_responses(404, 409))
+def cancel_notification(
+    order_id: UUID,
+    notification_id: UUID,
+    body: NotificationCancel,
+    actor: Actor,
+    use_case: Annotated[CancelNotification, Depends(get_cancel_notification)],
+) -> OrderOut:
+    """Cancel a notice written down by mistake, with the reason. It stays listed and no longer counts.
+
+    Without any other notice a `notified` order goes back to `finished`.
+    """
+    return OrderOut.from_domain(use_case(actor.id, order_id, notification_id, body.reason))
 
 
 @router.post("/{order_id}/payments", status_code=201, responses=problem_responses(404, 409))

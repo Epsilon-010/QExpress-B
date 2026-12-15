@@ -110,9 +110,11 @@ def test_a_record_is_never_reached_through_another_order(staff: TestClient, sess
     mark = staff.post(f"{base}/damage-marks", json={"view": "left", "x": 0.5, "y": 0.5, "damage_type": "dent"})
     payment = staff.post(f"{base}/payments", json={"method": "cash", "amount_cents": 100})
     assert [answer.status_code for answer in (work, mark, payment)] == [201, 201, 201]
+    assert staff.post(f"{base}/status", json={"status": "finished"}).status_code == 200
+    assert staff.post(f"{base}/notifications", json={"channel": "call"}).status_code == 201
     before = staff.get(base).json()
     work_id, mark_id = before["work_items"][0]["id"], before["damage_marks"][0]["id"]
-    payment_id = before["payments"][0]["id"]
+    payment_id, notice_id = before["payments"][0]["id"], before["notifications"][0]["id"]
 
     answers = [
         staff.patch(f"{foreign}/work-items/{work_id}", json={"unit_price_cents": 1}),
@@ -120,9 +122,10 @@ def test_a_record_is_never_reached_through_another_order(staff: TestClient, sess
         staff.patch(f"{foreign}/damage-marks/{mark_id}", json={"note": "Changed"}),
         staff.delete(f"{foreign}/damage-marks/{mark_id}"),
         staff.post(f"{foreign}/payments/{payment_id}/cancel", json={"reason": "Stolen"}),
+        staff.post(f"{foreign}/notifications/{notice_id}/cancel", json={"reason": "Stolen"}),
     ]
 
-    assert [answer.status_code for answer in answers] == [404] * 5
+    assert [answer.status_code for answer in answers] == [404] * 6
     assert staff.get(base).json() == before
 
 

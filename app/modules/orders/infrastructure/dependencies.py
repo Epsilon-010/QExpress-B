@@ -12,6 +12,7 @@ from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddPayment,
     AddWorkItem,
+    CancelNotification,
     CancelPayment,
     ChangeOrderStatus,
     ChangeWorkItemStatus,
@@ -175,6 +176,16 @@ def get_record_notification(session: SessionDep, details: DetailsDep, clock: Clo
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
         _customers(session),
+        details,
+        build_audit_trail(session),
+        clock,
+    )
+
+
+def get_cancel_notification(session: SessionDep, details: DetailsDep, clock: ClockDep) -> CancelNotification:
+    return CancelNotification(
+        SqlAlchemyUnitOfWork(session),
+        SqlAlchemyOrderRepository(session),
         details,
         build_audit_trail(session),
         clock,

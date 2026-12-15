@@ -122,6 +122,8 @@ def _to_notification(model: OrderNotificationModel) -> OrderNotification:
         notified_at=model.notified_at.astimezone(UTC),
         notified_by=model.notified_by,
         created_at=model.created_at.astimezone(UTC),
+        cancelled_at=model.cancelled_at.astimezone(UTC) if model.cancelled_at else None,
+        cancel_reason=model.cancel_reason,
     )
 
 
@@ -421,6 +423,10 @@ class SqlAlchemyOrderRepository:
         model.cancel_reason = item.cancel_reason
         self._session.flush()
 
+    def _notification_row(self, notification_id: UUID) -> OrderNotificationModel | None:
+        statement = select(OrderNotificationModel).where(OrderNotificationModel.id == notification_id)
+        return self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+
     def notifications(self, order_id: UUID) -> list[OrderNotification]:
         statement = (
             select(OrderNotificationModel)
@@ -434,6 +440,10 @@ class SqlAlchemyOrderRepository:
         statement = select(func.count()).select_from(OrderNotificationModel)
         return self._session.scalar(statement.where(OrderNotificationModel.order_id == order_id)) or 0
 
+    def get_notification(self, order_id: UUID, notification_id: UUID) -> OrderNotification | None:
+        model = self._notification_row(notification_id)
+        return _to_notification(model) if model is not None and model.order_id == order_id else None
+
     def add_notification(self, notification: OrderNotification) -> None:
         self._session.add(
             OrderNotificationModel(
@@ -443,9 +453,18 @@ class SqlAlchemyOrderRepository:
                 phone=notification.phone,
                 notified_at=notification.notified_at,
                 notified_by=notification.notified_by,
+                cancelled_at=notification.cancelled_at,
+                cancel_reason=notification.cancel_reason,
                 created_at=notification.created_at,
             )
         )
+        self._session.flush()
+
+    def update_notification(self, notification: OrderNotification) -> None:
+        model = self._notification_row(notification.id)
+        assert model is not None, "update_notification() is called for a notice that was just read"
+        model.cancelled_at = notification.cancelled_at
+        model.cancel_reason = notification.cancel_reason
         self._session.flush()
 
     def _payment_row(self, payment_id: UUID) -> PaymentModel | None:

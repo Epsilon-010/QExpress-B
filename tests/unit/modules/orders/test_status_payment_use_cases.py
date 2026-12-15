@@ -10,6 +10,7 @@ from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.orders.application.use_cases import (
     AddPayment,
     AddPaymentCommand,
+    CancelNotification,
     CancelPayment,
     ChangeOrderStatus,
     GetOrder,
@@ -26,6 +27,8 @@ from app.modules.orders.domain.errors import (
     InvalidStatusNoteError,
     NoticeBeforeFinishedError,
     NoticeOutsideStayError,
+    NotificationAlreadyCancelledError,
+    NotificationNotFoundError,
     OrderCancelledError,
     OrderNotFoundError,
     OrderStatusChangeNotAllowedError,
@@ -398,6 +401,45 @@ def test_an_order_holds_at_most_the_allowed_notices_and_those_of_other_orders_do
     assert len(elsewhere.notifications) == 1
     assert world.orders.locked == [full.id, other.id]
     assert world.uow.commits == 1
+
+
+def _withdraw(world: World, order_id: UUID, notice_id: UUID, reason: str = "Wrong customer") -> OrderDetail:
+    audit = audit_trail(world.log, world.clock)
+    return CancelNotification(world.uow, world.orders, world.details, audit, world.clock)(
+        world.advisor.id, order_id, notice_id, reason
+    )
+
+
+def test_cancelling_the_last_notice_that_stands_takes_a_notified_order_back_to_finished() -> None:
+    world = World()
+    order = _in_status(world, NOTIFIED)
+    [first] = world.orders.notices.values()
+    world.clock.advance(DAY)
+    second = _notify(world, order.id).notifications[-1].notification
+    _clean(world)
+
+    one_left = _withdraw(world, order.id, first.id)
+    none_left = _withdraw(world, order.id, second.id, "  Wrong phone ")
+
+    assert one_left.order == order
+    assert one_left.storage.free_until == second.notified_at + 3 * DAY
+    assert none_left.order == replace(order, status=FINISHED)
+    assert none_left.storage == StorageCharge(free_until=None, days_charged=0, fee_cents=0)
+    assert world.orders.notices[second.id] == replace(second, cancelled_at=world.clock.now, cancel_reason="Wrong phone")
+    assert (world.orders.history[-1].from_status, world.orders.history[-1].to_status) == (NOTIFIED, FINISHED)
+    assert world.orders.locked == [order.id, order.id]
+    assert world.uow.commits == 2
+    assert [(entry.action, entry.entity_id) for entry in world.log.entries] == [
+        (AuditAction.CANCEL, first.id),
+        (AuditAction.CANCEL, second.id),
+        (AuditAction.STATUS_CHANGE, order.id),
+    ]
+    _clean(world)
+    with pytest.raises(NotificationAlreadyCancelledError, match="That notice is already cancelled"):
+        _withdraw(world, order.id, second.id)
+    with pytest.raises(NotificationNotFoundError, match="Notice not found"):
+        _withdraw(world, order.id, uuid4())
+    assert _nothing_happened(world)
 
 
 def test_storage_is_charged_from_the_first_notice_and_stops_at_the_delivery() -> None:

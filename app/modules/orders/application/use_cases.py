@@ -24,6 +24,7 @@ from app.modules.orders.domain.damage import (
 )
 from app.modules.orders.domain.errors import (
     DamageMarkNotFoundError,
+    NotificationNotFoundError,
     OrderNotFoundError,
     PaymentNotFoundError,
     VehicleOfAnotherCustomerError,
@@ -43,6 +44,7 @@ from app.modules.orders.domain.notification import (
     OrderNotification,
     StorageCharge,
     ensure_room_for_another_notice,
+    first_notice_date,
     normalize_notified_at,
     storage_charge,
     storage_end,
@@ -303,9 +305,7 @@ class OrderDetails:
         }
         names = {user_id: self._user_name(user_id) for user_id in acted}
         totals = WorkTotals.of(work)
-        # The free days follow the first notice, whenever the later ones were given.
-        first_notice = min((notice.notified_at for notice in notices), default=None)
-        storage = storage_charge(first_notice, storage_end(order, history, self._clock()))
+        storage = storage_charge(first_notice_date(notices), storage_end(order, history, self._clock()))
         return OrderDetail(
             order=order,
             customer=customer,
@@ -930,6 +930,58 @@ class RecordNotification:
                 _store_move(self._orders, self._audit, actor_id=actor_id, current=current, moved=notified, at=now)
             self._uow.commit()
         return self._details(notified)
+
+
+def _notification_of(orders: OrderRepository, order_id: UUID, notification_id: UUID) -> OrderNotification:
+    notification = orders.get_notification(order_id, notification_id)
+    if notification is None:
+        raise NotificationNotFoundError
+    return notification
+
+
+class CancelNotification:
+    """Cancels a notice written down by mistake, in any status of its order. Nothing is deleted.
+
+    Without any other notice a notified order is only finished again, and no storage is charged.
+    """
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._details = details
+        self._audit = audit
+        self._clock = clock
+
+    def __call__(self, actor_id: UUID, order_id: UUID, notification_id: UUID, reason: str) -> OrderDetail:
+        with self._uow:
+            # Read under the lock: of two cancellations asked at the same time, the second sees the first.
+            order = _order_for_update(self._orders, order_id)
+            current = _notification_of(self._orders, order_id, notification_id)
+            now = self._clock()
+            cancelled = current.cancelled(reason, now)
+            self._orders.update_notification(cancelled)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.CANCEL,
+                entity_type=NOTIFICATION_AUDIT_ENTITY,
+                entity_id=notification_id,
+                before=current.audit_snapshot(),
+                after=cancelled.audit_snapshot(),
+                order_id=order_id,
+            )
+            told = first_notice_date(self._orders.notifications(order_id)) is not None
+            moved = order if told else order.without_notices()
+            if moved != order:
+                _store_move(self._orders, self._audit, actor_id=actor_id, current=order, moved=moved, at=now)
+            self._uow.commit()
+        return self._details(moved)
 
 
 def _payment_of(orders: OrderRepository, order_id: UUID, payment_id: UUID) -> Payment:

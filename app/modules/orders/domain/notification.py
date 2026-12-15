@@ -1,18 +1,21 @@
 """Telling the customer the vehicle is ready, and the storage charged when it is not picked up."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Self
 from uuid import UUID
 
 from app.modules.orders.domain.errors import (
     InvalidNoticeDateError,
     NoticeOutsideStayError,
+    NotificationAlreadyCancelledError,
     TooManyNotificationsError,
 )
 from app.modules.orders.domain.moments import in_utc, iso
 from app.modules.orders.domain.order import OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.domain.work import normalize_cancel_reason
 
 # Far more calls than a vehicle needs; a bound keeps an order from growing without end.
 MAX_NOTIFICATIONS = 50
@@ -40,13 +43,17 @@ def normalize_notified_at(moment: datetime, received_at: datetime, now: datetime
 
 
 def ensure_room_for_another_notice(held: int) -> None:
+    """`held` is how many notices the order has now, cancelled ones included."""
     if held >= MAX_NOTIFICATIONS:
         raise TooManyNotificationsError
 
 
 @dataclass(frozen=True)
 class OrderNotification:
-    """One notice to the customer: how, to which phone, when and by whom."""
+    """One notice to the customer: how, to which phone, when and by whom.
+
+    It is never deleted: a mistake is cancelled with a reason.
+    """
 
     id: UUID
     order_id: UUID
@@ -55,6 +62,18 @@ class OrderNotification:
     notified_at: datetime
     notified_by: UUID
     created_at: datetime
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.cancelled_at is not None
+
+    def cancelled(self, reason: str, now: datetime) -> Self:
+        """The notice, cancelled. What it is comes before anything about the reason."""
+        if self.is_cancelled:
+            raise NotificationAlreadyCancelledError
+        return replace(self, cancelled_at=now, cancel_reason=normalize_cancel_reason(reason))
 
     def audit_snapshot(self) -> dict[str, object]:
         """Fields the audit trail compares."""
@@ -63,7 +82,14 @@ class OrderNotification:
             "phone": self.phone,
             "notified_at": iso(self.notified_at),
             "notified_by": str(self.notified_by),
+            "cancelled_at": iso(self.cancelled_at),
+            "cancel_reason": self.cancel_reason,
         }
+
+
+def first_notice_date(notices: Iterable[OrderNotification]) -> datetime | None:
+    """When the customer was first told, whenever the later notices were given. Cancelled notices do not count."""
+    return min((notice.notified_at for notice in notices if not notice.is_cancelled), default=None)
 
 
 @dataclass(frozen=True)

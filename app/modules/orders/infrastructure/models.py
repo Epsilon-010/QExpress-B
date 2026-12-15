@@ -187,16 +187,24 @@ class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
 
 
 class OrderNotificationModel(UUIDPrimaryKey, CreatedAt, Base):
-    """A notice to the customer that the vehicle is ready. Append-only: the first one starts the storage."""
+    """A notice to the customer that the vehicle is ready. The first one that stands starts the storage.
+
+    Rows are never deleted: a notice is cancelled with a reason.
+    """
 
     __tablename__ = "order_notifications"
-    __table_args__ = (CheckConstraint(_one_of("channel", NotificationChannel), name="channel"),)
+    __table_args__ = (
+        CheckConstraint(_one_of("channel", NotificationChannel), name="channel"),
+        CheckConstraint("(cancelled_at IS NULL) = (cancel_reason IS NULL)", name="cancellation"),
+    )
 
     order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
     channel: Mapped[str] = mapped_column(String(20))
     phone: Mapped[str] = mapped_column(String(MAX_PHONE_LENGTH))
     notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     notified_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(String(MAX_CANCEL_REASON_LENGTH))
 
 
 class PaymentModel(UUIDPrimaryKey, CreatedAt, Base):
