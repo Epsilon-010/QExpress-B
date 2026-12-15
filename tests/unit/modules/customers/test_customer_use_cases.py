@@ -235,3 +235,20 @@ def test_customers_are_listed_by_name_in_pages_with_the_total_of_all_matches() -
     assert listing(q="  ", limit=1, offset=0).items == [first]
     assert (by_phone.items, by_phone.total) == ([second], 1)
     assert (nothing.items, nothing.total) == ([], 0)
+
+
+def test_other_modules_read_several_customers_and_find_them_by_name() -> None:
+    world = World()
+    first = world.create(name="Customer 1", phone="555 000 1111", rfc="XAXX010101000")
+    second = world.create(name="customer 2")
+    other = world.create(name="Other")
+    lookup = CustomerLookup(world.customers)
+
+    assert {customer.id for customer in lookup.find_many([first.id, other.id, uuid4()])} == {first.id, other.id}
+    assert lookup.find_many([]) == []
+    assert set(lookup.ids_named(" CUSTOMER ")) == {first.id, second.id}
+    assert lookup.ids_named("nobody") == []
+    assert lookup.ids_named("  ") == []
+    # Only the name counts: neither the phone nor the RFC of the first customer.
+    assert lookup.ids_named("0001111") == []
+    assert lookup.ids_named("XAXX") == []

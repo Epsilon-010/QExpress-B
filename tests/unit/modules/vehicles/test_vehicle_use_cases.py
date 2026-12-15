@@ -14,6 +14,7 @@ from app.modules.vehicles.application.use_cases import (
     ListVehicles,
     UpdateVehicle,
     UpdateVehicleCommand,
+    VehicleLookup,
 )
 from app.modules.vehicles.domain.errors import VehicleNotFoundError, VinAlreadyRegisteredError
 from app.modules.vehicles.domain.vehicle import Vehicle
@@ -320,3 +321,24 @@ def test_vehicles_are_listed_in_pages_by_customer_and_search_with_the_total_of_a
     assert (by_text.items, by_text.total) == ([sentra], 2)
     assert (by_plates.items, by_plates.total) == ([versa], 1)
     assert (other_customer.items, other_customer.total) == ([], 0)
+
+
+def test_other_modules_read_vehicles_and_find_them_by_plates() -> None:
+    world = World()
+    customer = world.customer()
+    versa = world.create(customer.id, plates="ABC1234", vin=VIN)
+    sentra = world.create(customer.id, model="Sentra", plates="XYZ99")
+    bare = world.create(customer.id, model="March")
+    lookup = VehicleLookup(world.vehicles)
+
+    assert lookup.find(versa.id) == versa
+    assert lookup.find(uuid4()) is None
+    assert {vehicle.id for vehicle in lookup.find_many([versa.id, bare.id, uuid4()])} == {versa.id, bare.id}
+    assert lookup.find_many([]) == []
+    assert lookup.ids_with_plates(" abc-12 ") == [versa.id]
+    assert lookup.ids_with_plates("xyz 99") == [sentra.id]
+    assert lookup.ids_with_plates("nothing") == []
+    assert lookup.ids_with_plates(" - ") == []
+    # Only the plates count: neither the brand nor the serial number.
+    assert lookup.ids_with_plates("nissan") == []
+    assert lookup.ids_with_plates("KL812") == []

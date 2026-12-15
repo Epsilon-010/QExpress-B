@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import UTC
 from uuid import UUID
 
@@ -95,6 +96,19 @@ class SqlAlchemyVehicleRepository:
     def get_for_update(self, vehicle_id: UUID) -> Vehicle | None:
         model = self._one(select(VehicleModel).where(VehicleModel.id == vehicle_id).with_for_update())
         return _to_domain(model) if model else None
+
+    def get_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]:
+        if not vehicle_ids:
+            return []
+        statement = select(VehicleModel).where(VehicleModel.id.in_(vehicle_ids))
+        return [
+            _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
+        ]
+
+    def ids_with_plates(self, code: str) -> list[UUID]:
+        return list(
+            self._session.scalars(select(VehicleModel.id).where(VehicleModel.plates.contains(code, autoescape=True)))
+        )
 
     def search(
         self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int

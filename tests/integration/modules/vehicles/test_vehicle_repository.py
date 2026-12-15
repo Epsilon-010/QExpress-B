@@ -123,3 +123,18 @@ def test_a_search_filters_by_customer_and_text_pages_by_brand_and_model_and_coun
     assert (by_plates.items, by_plates.total) == ([versa], 1)
     assert (by_vin.items, by_vin.total) == ([sentra], 1)
     assert (other_customer.items, other_customer.total) == ([], 0)
+
+
+def test_several_vehicles_are_read_at_once_and_found_by_plates(session: Session) -> None:
+    vehicles = SqlAlchemyVehicleRepository(session)
+    customer = store_customer(session)
+    versa = store_vehicle(session, customer.id, plates="ABC1234", vin=VIN)
+    sentra = store_vehicle(session, customer.id, model="Sentra", plates="XYZ99")
+    bare = store_vehicle(session, customer.id, model="March")
+
+    assert sorted(vehicles.get_many([versa.id, bare.id, uuid4()]), key=lambda v: v.model) == [bare, versa]
+    assert vehicles.get_many([]) == []
+    assert vehicles.ids_with_plates("BC12") == [versa.id]
+    assert vehicles.ids_with_plates("XYZ99") == [sentra.id]
+    assert vehicles.ids_with_plates("KL812") == []
+    assert vehicles.ids_with_plates("%") == []

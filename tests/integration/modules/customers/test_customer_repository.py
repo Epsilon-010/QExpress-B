@@ -107,3 +107,18 @@ def test_a_customer_and_its_audit_entry_reach_the_database_together(
         customer = create(admin.id, COMMAND)
         assert another.get(CustomerModel, customer.id) is not None
         assert count(another, AuditLogModel) == 1
+
+
+def test_several_customers_are_read_at_once_and_found_by_name(session: Session) -> None:
+    customers = SqlAlchemyCustomerRepository(session)
+    first = store_customer(session, "Customer 1", phone="555 000 1111", rfc="XAXX010101000")
+    second = store_customer(session, "customer 2")
+    other = store_customer(session, "100% Other_")
+
+    assert sorted(customers.get_many([first.id, other.id, uuid4()]), key=lambda c: c.name) == [other, first]
+    assert customers.get_many([]) == []
+    assert set(customers.ids_named("CUSTOMER")) == {first.id, second.id}
+    assert customers.ids_named("0% other_") == [other.id]
+    assert customers.ids_named("%") == [other.id]
+    assert customers.ids_named("0001111") == []
+    assert customers.ids_named("XAXX") == []
