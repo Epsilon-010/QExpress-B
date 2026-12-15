@@ -102,7 +102,7 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
     notes: Mapped[str | None] = mapped_column(String(MAX_NOTES_LENGTH))
     # The form of payment written on the paper form; the payments themselves are rows of `payments`.
     payment_method: Mapped[str | None] = mapped_column(String(20))
-    # Filled by a later slice: the customer's tracking link.
+    # The private link of the customer. Stored as it is, because the staff copies it again from the order.
     tracking_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     tracking_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

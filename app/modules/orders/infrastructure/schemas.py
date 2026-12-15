@@ -45,6 +45,7 @@ from app.modules.orders.domain.order import (
     OrderStatus,
 )
 from app.modules.orders.domain.payment import MAX_PAYMENT_CENTS, Balance, PaymentMethod
+from app.modules.orders.domain.tracking import SharedLink
 from app.modules.orders.domain.work import (
     MAX_CANCEL_REASON_LENGTH,
     MAX_QUANTITY,
@@ -594,11 +595,24 @@ class StatusChangeOut(BaseModel):
         )
 
 
+class TrackingLinkOut(BaseModel):
+    """The private link of the customer: `message` is ready to send and already has the `url`."""
+
+    url: str
+    message: str
+    created_at: datetime
+
+    @classmethod
+    def from_domain(cls, link: SharedLink) -> Self:
+        return cls(url=link.url, message=link.message, created_at=link.created_at)
+
+
 class OrderOut(BaseModel):
     """`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first.
 
     `work_items` go by `position` and `totals` adds them by kind. `notifications` and `payments` go
-    oldest first; `storage` and `balance` are computed on every read.
+    oldest first; `storage` and `balance` are computed on every read. `tracking_link` is null
+    until it is generated.
     """
 
     id: UUID
@@ -627,6 +641,7 @@ class OrderOut(BaseModel):
     payments: list[PaymentOut]
     payment_method: PaymentMethod | None
     balance: BalanceOut
+    tracking_link: TrackingLinkOut | None
     created_at: datetime
 
     @classmethod
@@ -659,6 +674,7 @@ class OrderOut(BaseModel):
             payments=[PaymentOut.from_domain(line) for line in detail.payments],
             payment_method=order.payment_method,
             balance=BalanceOut.from_domain(detail.balance),
+            tracking_link=TrackingLinkOut.from_domain(detail.tracking_link) if detail.tracking_link else None,
             created_at=order.created_at,
         )
 

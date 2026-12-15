@@ -32,6 +32,12 @@ class OrderRepository(Protocol):
     def update_status(self, order: ServiceOrder) -> None:
         """Save the status of an existing order and the date it was delivered."""
 
+    def save_tracking_link(self, order: ServiceOrder) -> None:
+        """Save the link of an existing order in place of the one it had."""
+
+    def find_by_tracking_token(self, token: str) -> ServiceOrder | None:
+        """The order whose current link has that token."""
+
     def get(self, order_id: UUID) -> ServiceOrder | None: ...
 
     def get_for_update(self, order_id: UUID) -> ServiceOrder | None:

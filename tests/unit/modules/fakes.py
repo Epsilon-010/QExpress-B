@@ -320,6 +320,12 @@ class InMemoryOrders:
     def update_status(self, order: ServiceOrder) -> None:
         self.rows[order.id] = replace(self.rows[order.id], status=order.status, delivered_at=order.delivered_at)
 
+    def save_tracking_link(self, order: ServiceOrder) -> None:
+        self.rows[order.id] = replace(self.rows[order.id], tracking=order.tracking)
+
+    def find_by_tracking_token(self, token: str) -> ServiceOrder | None:
+        return next((order for order in self.rows.values() if order.tracking and order.tracking.token == token), None)
+
     def get(self, order_id: UUID) -> ServiceOrder | None:
         return self.rows.get(order_id)
 

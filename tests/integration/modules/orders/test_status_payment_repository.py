@@ -282,6 +282,7 @@ def test_a_move_a_notice_or_a_payment_is_not_stored_when_its_audit_entry_cannot_
         UserLookup(SqlAlchemyUserRepository(session)),
         WorkerLookup(SqlAlchemyWorkerRepository(session)),
         clock,
+        public_url="https://example.com",
     )
     notice = RecordNotificationCommand(channel=NotificationChannel.CALL, notified_at=RECEIVED + HOUR)
     cash = AddPaymentCommand(method=PaymentMethod.CASH, amount_cents=100)
@@ -336,6 +337,7 @@ def test_a_notice_whose_move_cannot_be_audited_leaves_neither_the_notice_nor_the
         UserLookup(SqlAlchemyUserRepository(session)),
         WorkerLookup(SqlAlchemyWorkerRepository(session)),
         clock,
+        public_url="https://example.com",
     )
     record = RecordNotification(
         SqlAlchemyUnitOfWork(session), world.orders, customers, details, AuditTrail(recorder, recorder), clock

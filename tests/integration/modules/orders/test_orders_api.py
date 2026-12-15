@@ -42,6 +42,7 @@ from tests.integration.modules.support import (
 ORDERS = "/api/v1/orders"
 CONCEPTS = "/api/v1/inventory-concepts"
 ORDER_FIELDS = {
+    "tracking_link",
     "id",
     "folio_number",
     "status",
@@ -258,6 +259,7 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
         "payments": [],
         "payment_method": None,
         "balance": {"work_cents": 0, "storage_cents": 0, "charged_cents": 0, "paid_cents": 0, "due_cents": 0},
+        "tracking_link": None,
         "created_at": body["created_at"],
     }
 

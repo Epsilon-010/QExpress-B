@@ -13,6 +13,7 @@ from app.modules.orders.infrastructure.models import (
     PaymentModel,
     ServiceOrderModel,
 )
+from app.modules.tracking.infrastructure.models import FailedLookupModel
 from app.modules.users.infrastructure.models import UserModel
 from app.modules.vehicles.infrastructure.models import VehicleModel
 from app.modules.workers.infrastructure.models import WorkerModel
@@ -20,6 +21,7 @@ from app.modules.workers.infrastructure.models import WorkerModel
 __all__ = [
     "AuditLogModel",
     "CustomerModel",
+    "FailedLookupModel",
     "InventoryConceptModel",
     "LoginAttemptModel",
     "OrderDamageMarkModel",

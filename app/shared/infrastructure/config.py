@@ -1,5 +1,6 @@
 """Application settings, read from environment variables and `.env`."""
 
+import re
 from functools import lru_cache
 from typing import Literal, Self
 
@@ -10,12 +11,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PLACEHOLDER_JWT_SECRET = "replace-me-with-secrets-token-urlsafe-48"  # noqa: S105 - public placeholder
 
 
+_WEB_ADDRESS = re.compile(r"https?://[^/\s?#]+(/[^\s?#]*)?")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: Literal["development", "test", "production"] = "development"
     database_url: str
     cors_origins: list[str] = []
+
+    # Where customers open the app from their own phone: the links shared with them start with it.
+    public_app_url: str = "http://127.0.0.1:5183"
 
     # Where the API listens, and which reverse proxies may tell it the real client address.
     # Empty means X-Forwarded-For is ignored: otherwise any client could fake its address
@@ -40,10 +47,24 @@ class Settings(BaseSettings):
             raise ValueError("CORS origins must be explicit; wildcards are not allowed")
         return origins
 
+    @field_validator("public_app_url")
+    @classmethod
+    def _public_address_is_a_web_one(cls, address: str) -> str:
+        if not _WEB_ADDRESS.fullmatch(address):
+            raise ValueError("PUBLIC_APP_URL must be a web address, like https://example.com")
+        return address.rstrip("/")
+
     @model_validator(mode="after")
     def _production_has_its_own_secret(self) -> Self:
         if self.environment == "production" and self.jwt_secret.get_secret_value() == PLACEHOLDER_JWT_SECRET:
             raise ValueError("JWT_SECRET must be replaced with a random value in production")
+        return self
+
+    @model_validator(mode="after")
+    def _production_links_are_private(self) -> Self:
+        # The link is the only key to the order, so it must not travel in the clear.
+        if self.environment == "production" and not self.public_app_url.startswith("https://"):
+            raise ValueError("PUBLIC_APP_URL must use https in production")
         return self
 
 

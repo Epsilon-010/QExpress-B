@@ -44,3 +44,22 @@ def test_the_example_jwt_secret_is_rejected_in_production() -> None:
     assert _settings(jwt_secret=PLACEHOLDER_JWT_SECRET, environment="development").environment == "development"
     with pytest.raises(ValidationError, match="JWT_SECRET must be replaced"):
         _settings(jwt_secret=PLACEHOLDER_JWT_SECRET, environment="production")
+
+
+def test_the_public_address_is_kept_without_its_final_slash() -> None:
+    settings = _settings(jwt_secret=SECRET, public_app_url="https://example.com/")
+
+    assert settings.public_app_url == "https://example.com"
+
+
+@pytest.mark.parametrize("address", ["example.com", "ftp://example.com", "", "https://", "https://example.com/?a=1"])
+def test_a_public_address_that_is_not_a_web_one_is_rejected(address: str) -> None:
+    with pytest.raises(ValidationError, match="PUBLIC_APP_URL"):
+        _settings(jwt_secret=SECRET, public_app_url=address)
+
+
+def test_the_customer_link_needs_https_in_production() -> None:
+    with pytest.raises(ValidationError, match="PUBLIC_APP_URL must use https"):
+        _settings(jwt_secret=SECRET, environment="production", public_app_url="http://example.com")
+
+    assert _settings(jwt_secret=SECRET, environment="production", public_app_url="https://example.com")

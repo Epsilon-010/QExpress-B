@@ -16,6 +16,7 @@ from app.modules.orders.application.use_cases import (
     ChangeOrderStatus,
     ChangeWorkItemStatus,
     CreateOrder,
+    GenerateTrackingLink,
     GetOrder,
     ListInventoryConcepts,
     ListOrders,
@@ -35,10 +36,12 @@ from app.modules.vehicles.infrastructure.repository import SqlAlchemyVehicleRepo
 from app.modules.workers.application.use_cases import WorkerLookup
 from app.modules.workers.infrastructure.repository import SqlAlchemyWorkerRepository
 from app.shared.domain.clock import Clock, utc_now
+from app.shared.infrastructure.config import Settings, get_settings
 from app.shared.infrastructure.database import get_session
 from app.shared.infrastructure.unit_of_work import SqlAlchemyUnitOfWork
 
 SessionDep = Annotated[Session, Depends(get_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 def get_clock() -> Clock:
@@ -65,7 +68,7 @@ def _workers(session: Session) -> WorkerLookup:
     return WorkerLookup(SqlAlchemyWorkerRepository(session))
 
 
-def _details(session: Session, clock: Clock) -> OrderDetails:
+def get_details(session: SessionDep, clock: ClockDep, settings: SettingsDep) -> OrderDetails:
     return OrderDetails(
         SqlAlchemyOrderRepository(session),
         _customers(session),
@@ -73,7 +76,11 @@ def _details(session: Session, clock: Clock) -> OrderDetails:
         UserLookup(SqlAlchemyUserRepository(session)),
         _workers(session),
         clock,
+        public_url=settings.public_app_url,
     )
+
+
+DetailsDep = Annotated[OrderDetails, Depends(get_details)]
 
 
 def get_list_inventory_concepts(session: SessionDep) -> ListInventoryConcepts:
@@ -84,37 +91,37 @@ def get_list_orders(session: SessionDep) -> ListOrders:
     return ListOrders(SqlAlchemyOrderRepository(session), _customers(session), _vehicles(session))
 
 
-def get_get_order(session: SessionDep, clock: ClockDep) -> GetOrder:
-    return GetOrder(SqlAlchemyOrderRepository(session), _details(session, clock))
+def get_get_order(session: SessionDep, details: DetailsDep) -> GetOrder:
+    return GetOrder(SqlAlchemyOrderRepository(session), details)
 
 
-def get_create_order(session: SessionDep, clock: ClockDep) -> CreateOrder:
+def get_create_order(session: SessionDep, details: DetailsDep, clock: ClockDep) -> CreateOrder:
     return CreateOrder(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
         _customers(session),
         _vehicles(session),
-        _details(session, clock),
+        details,
         build_audit_trail(session),
         clock,
     )
 
 
-def get_update_order(session: SessionDep, clock: ClockDep) -> UpdateOrder:
+def get_update_order(session: SessionDep, details: DetailsDep) -> UpdateOrder:
     return UpdateOrder(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
-        _details(session, clock),
+        details,
         build_audit_trail(session),
     )
 
 
-def get_replace_inventory(session: SessionDep, clock: ClockDep) -> ReplaceInventory:
+def get_replace_inventory(session: SessionDep, details: DetailsDep) -> ReplaceInventory:
     return ReplaceInventory(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
         SqlAlchemyInventoryCatalog(session),
-        _details(session, clock),
+        details,
         build_audit_trail(session),
     )
 
@@ -153,42 +160,52 @@ def get_change_work_item_status(session: SessionDep) -> ChangeWorkItemStatus:
     )
 
 
-def get_change_order_status(session: SessionDep, clock: ClockDep) -> ChangeOrderStatus:
+def get_change_order_status(session: SessionDep, details: DetailsDep, clock: ClockDep) -> ChangeOrderStatus:
     return ChangeOrderStatus(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
-        _details(session, clock),
+        details,
         build_audit_trail(session),
         clock,
     )
 
 
-def get_record_notification(session: SessionDep, clock: ClockDep) -> RecordNotification:
+def get_record_notification(session: SessionDep, details: DetailsDep, clock: ClockDep) -> RecordNotification:
     return RecordNotification(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
         _customers(session),
-        _details(session, clock),
+        details,
         build_audit_trail(session),
         clock,
     )
 
 
-def get_add_payment(session: SessionDep, clock: ClockDep) -> AddPayment:
+def get_add_payment(session: SessionDep, details: DetailsDep, clock: ClockDep) -> AddPayment:
     return AddPayment(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
-        _details(session, clock),
+        details,
         build_audit_trail(session),
         clock,
     )
 
 
-def get_cancel_payment(session: SessionDep, clock: ClockDep) -> CancelPayment:
+def get_cancel_payment(session: SessionDep, details: DetailsDep, clock: ClockDep) -> CancelPayment:
     return CancelPayment(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
-        _details(session, clock),
+        details,
+        build_audit_trail(session),
+        clock,
+    )
+
+
+def get_generate_tracking_link(session: SessionDep, details: DetailsDep, clock: ClockDep) -> GenerateTrackingLink:
+    return GenerateTrackingLink(
+        SqlAlchemyUnitOfWork(session),
+        SqlAlchemyOrderRepository(session),
+        details,
         build_audit_trail(session),
         clock,
     )

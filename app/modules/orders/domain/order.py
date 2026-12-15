@@ -24,6 +24,7 @@ from app.modules.orders.domain.errors import (
 )
 from app.modules.orders.domain.moments import in_utc, iso
 from app.modules.orders.domain.payment import PaymentMethod
+from app.modules.orders.domain.tracking import TrackingLink
 from app.shared.domain.text import optional_text, required_text
 
 # Seven digits cover any real odometer and fit the database's integer.
@@ -135,7 +136,7 @@ def status_note(status: OrderStatus, note: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class ServiceOrder:
-    """The tracking link is a column of the same row that a later slice fills."""
+    """`tracking` is the private link of the customer, once the staff has generated one."""
 
     id: UUID
     folio_number: int
@@ -154,6 +155,7 @@ class ServiceOrder:
     notes: str | None
     payment_method: PaymentMethod | None
     created_at: datetime
+    tracking: TrackingLink | None = None
 
     def ensure_editable(self) -> None:
         if self.status in CLOSED_STATUSES:
@@ -175,6 +177,10 @@ class ServiceOrder:
         if self.status not in _READY_STATUSES:
             raise NoticeBeforeFinishedError
         return replace(self, status=OrderStatus.NOTIFIED)
+
+    def tracking_snapshot(self) -> dict[str, object]:
+        """What the audit trail tells of the link: when it was generated. The token opens the order, so it stays out."""
+        return {"tracking_token_created_at": None if self.tracking is None else iso(self.tracking.created_at)}
 
     def audit_snapshot(self) -> dict[str, object]:
         """Fields the audit trail compares."""
