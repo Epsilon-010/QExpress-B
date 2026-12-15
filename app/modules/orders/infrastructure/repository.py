@@ -1,8 +1,10 @@
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import asdict
 from datetime import UTC
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, case, delete, exists, false, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,11 +15,13 @@ from app.modules.orders.domain.notification import NotificationChannel, OrderNot
 from app.modules.orders.domain.order import (
     CLOSED_STATUSES,
     FuelLevel,
+    OrderMatch,
     OrderQuery,
     OrderStatus,
     ServiceOrder,
     StatusChange,
 )
+from app.modules.orders.domain.parties import CustomerRecord, OrderParties, VehicleRecord
 from app.modules.orders.domain.payment import Payment, PaymentMethod
 from app.modules.orders.domain.tracking import TrackingLink
 from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
@@ -51,6 +55,22 @@ def _to_tracking_link(model: ServiceOrderModel) -> TrackingLink | None:
     return TrackingLink(token=model.tracking_token, created_at=model.tracking_token_created_at.astimezone(UTC))
 
 
+def _to_snapshot(parties: OrderParties | None) -> dict[str, Any] | None:
+    if parties is None:
+        return None
+    return {name: record | {"id": str(record["id"])} for name, record in asdict(parties).items()}
+
+
+def _to_parties(snapshot: dict[str, Any] | None) -> OrderParties | None:
+    if snapshot is None:
+        return None
+    customer, vehicle = snapshot["customer"], snapshot["vehicle"]
+    return OrderParties(
+        customer=CustomerRecord(**customer | {"id": UUID(customer["id"])}),
+        vehicle=VehicleRecord(**vehicle | {"id": UUID(vehicle["id"])}),
+    )
+
+
 def _to_order(model: ServiceOrderModel) -> ServiceOrder:
     return ServiceOrder(
         id=model.id,
@@ -71,6 +91,7 @@ def _to_order(model: ServiceOrderModel) -> ServiceOrder:
         payment_method=PaymentMethod(model.payment_method) if model.payment_method else None,
         created_at=model.created_at.astimezone(UTC),
         tracking=_to_tracking_link(model),
+        closed_with=_to_parties(model.closed_snapshot),
     )
 
 
@@ -167,6 +188,23 @@ def _violated_constraint(error: IntegrityError) -> str | None:
     return getattr(diagnostics, "constraint_name", None)
 
 
+def _match_clauses(match: OrderMatch) -> list[ColumnElement[bool]]:
+    """The SQL form of `OrderMatch.matches`: an order that passes one of these is found."""
+    clauses: list[ColumnElement[bool]] = [false()]
+    if match.folio_number is not None:
+        clauses.append(ServiceOrderModel.folio_number == match.folio_number)
+    kept = ServiceOrderModel.closed_snapshot
+    if match.customer_ids:
+        clauses.append(and_(kept.is_(None), ServiceOrderModel.customer_id.in_(match.customer_ids)))
+    if match.vehicle_ids:
+        clauses.append(and_(kept.is_(None), ServiceOrderModel.vehicle_id.in_(match.vehicle_ids)))
+    if match.name is not None:
+        clauses.append(kept["customer", "name"].as_string().icontains(match.name, autoescape=True))
+    if match.plates is not None:
+        clauses.append(kept["vehicle", "plates"].as_string().contains(match.plates, autoescape=True))
+    return clauses
+
+
 def _conditions(query: OrderQuery) -> list[ColumnElement[bool]]:
     """The SQL form of `OrderQuery.accepts`."""
     conditions: list[ColumnElement[bool]] = []
@@ -177,14 +215,7 @@ def _conditions(query: OrderQuery) -> list[ColumnElement[bool]]:
     if query.vehicle_id is not None:
         conditions.append(ServiceOrderModel.vehicle_id == query.vehicle_id)
     if query.match is not None:
-        clauses: list[ColumnElement[bool]] = [false()]
-        if query.match.folio_number is not None:
-            clauses.append(ServiceOrderModel.folio_number == query.match.folio_number)
-        if query.match.customer_ids:
-            clauses.append(ServiceOrderModel.customer_id.in_(query.match.customer_ids))
-        if query.match.vehicle_ids:
-            clauses.append(ServiceOrderModel.vehicle_id.in_(query.match.vehicle_ids))
-        conditions.append(or_(*clauses))
+        conditions.append(or_(*_match_clauses(query.match)))
     return conditions
 
 
@@ -222,6 +253,7 @@ class SqlAlchemyOrderRepository:
                 notes=order.notes,
                 payment_method=order.payment_method.value if order.payment_method else None,
                 created_at=order.created_at,
+                closed_snapshot=_to_snapshot(order.closed_with),
             )
         )
         try:
@@ -249,6 +281,7 @@ class SqlAlchemyOrderRepository:
         assert model is not None, "update_status() is called for an order that was just read"
         model.status = order.status.value
         model.delivered_at = order.delivered_at
+        model.closed_snapshot = _to_snapshot(order.closed_with)
         self._session.flush()
 
     def save_tracking_link(self, order: ServiceOrder) -> None:

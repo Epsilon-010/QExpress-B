@@ -1,5 +1,6 @@
 """The service order: the reception of a vehicle, as the paper form records it."""
 
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -23,6 +24,7 @@ from app.modules.orders.domain.errors import (
     PromisedBeforeReceptionError,
 )
 from app.modules.orders.domain.moments import in_utc, iso
+from app.modules.orders.domain.parties import OrderParties
 from app.modules.orders.domain.payment import PaymentMethod
 from app.modules.orders.domain.tracking import TrackingLink
 from app.shared.domain.text import optional_text, required_text
@@ -35,6 +37,9 @@ MAX_NOTES_LENGTH = 2000
 MAX_STATUS_NOTE_LENGTH = 300
 # The folio is a 32-bit integer in the database.
 MAX_FOLIO_NUMBER = 2**31 - 1
+# The letter printed before the folio: the order people call G-8 is the folio number 8.
+FOLIO_SERIES = "G"
+_FOLIO = re.compile(rf"(?:{FOLIO_SERIES}-?)?([0-9]+)", re.IGNORECASE)
 
 AUDIT_ENTITY = "service_order"
 
@@ -136,7 +141,10 @@ def status_note(status: OrderStatus, note: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class ServiceOrder:
-    """`tracking` is the private link of the customer, once the staff has generated one."""
+    """`tracking` is the private link of the customer, once the staff has generated one.
+
+    `closed_with` is the customer and the vehicle as they were when the order was delivered or cancelled.
+    """
 
     id: UUID
     folio_number: int
@@ -156,9 +164,14 @@ class ServiceOrder:
     payment_method: PaymentMethod | None
     created_at: datetime
     tracking: TrackingLink | None = None
+    closed_with: OrderParties | None = None
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status in CLOSED_STATUSES
 
     def ensure_editable(self) -> None:
-        if self.status in CLOSED_STATUSES:
+        if self.is_closed:
             raise OrderClosedError
 
     def ensure_takes_payments(self) -> None:
@@ -232,7 +245,7 @@ class StatusChange:
 
 @dataclass(frozen=True)
 class OrderSearch:
-    """What the search box of the listing holds: free text that may also be a folio number."""
+    """What the search box of the listing holds: free text that may also be a folio, as "8" or as "G-8"."""
 
     text: str
     folio_number: int | None
@@ -243,24 +256,33 @@ class OrderSearch:
         text = (raw or "").strip()
         if not text:
             return None
-        is_number = text.isascii() and text.isdigit()
-        folio = int(text) if is_number and 0 < int(text) <= MAX_FOLIO_NUMBER else None
-        return cls(text=text, folio_number=folio)
+        written = _FOLIO.fullmatch(text)
+        number = int(written[1]) if written else 0
+        return cls(text=text, folio_number=number if 0 < number <= MAX_FOLIO_NUMBER else None)
 
 
 @dataclass(frozen=True)
 class OrderMatch:
-    """A search already resolved: the order has that folio, or one of those customers or vehicles."""
+    """A search already resolved: the order has that folio, or one of those customers or vehicles.
+
+    A closed order is looked for by the customer and the vehicle it kept, which are the ones it shows:
+    `name` is part of the name of that customer, ignoring case, and `plates` part of those plates.
+    """
 
     folio_number: int | None
     customer_ids: frozenset[UUID]
     vehicle_ids: frozenset[UUID]
+    name: str | None = None
+    plates: str | None = None
 
     def matches(self, order: ServiceOrder) -> bool:
-        return (
-            (self.folio_number is not None and order.folio_number == self.folio_number)
-            or order.customer_id in self.customer_ids
-            or order.vehicle_id in self.vehicle_ids
+        if self.folio_number is not None and order.folio_number == self.folio_number:
+            return True
+        if order.closed_with is None:
+            return order.customer_id in self.customer_ids or order.vehicle_id in self.vehicle_ids
+        kept = order.closed_with
+        return (self.name is not None and self.name.lower() in kept.customer.name.lower()) or (
+            self.plates is not None and self.plates in (kept.vehicle.plates or "")
         )
 
 

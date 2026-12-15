@@ -94,12 +94,16 @@ removed, and what it was stays in the audit trail.
   the whole inventory of the order. A yes/no concept needs `present`; a text concept carries its
   value in `note`. Unknown, retired or repeated concepts are refused with a 422; the answers the
   order already had about retired concepts stay.
-- `GET /orders` is paged like the catalogs and newest first; it takes `q` (folio number, part of
-  the customer's name or of the plates), `status`, `customer_id` and `vehicle_id`. `GET /orders/{id}`
-  adds the customer and vehicle summaries, the advisor's name, the inventory, the damage marks
+- `GET /orders` is paged like the catalogs and newest first; it takes `q` (the folio, as `8`, `G8` or
+  `G-8` in any case, part of the customer's name or of the plates), `status`, `customer_id` and
+  `vehicle_id`. `GET /orders/{id}` adds the advisor's name, the inventory, the damage marks
   (`damage_marks`, oldest first), the requested work (`work_items`, by `position`), its `totals`,
   the timeline (`status_history`), the notices (`notifications`), the `storage`, the `payments` and
   the `balance`.
+- Both show the whole `customer` and `vehicle` of the order. While it is open they are the ones of the
+  catalogs today. Delivering or cancelling an order stores a copy of both (`closed_snapshot`), and
+  from then on the order, its row in the listing, the search by name or plates and the public page
+  use that copy: correcting a phone or selling the car does not rewrite it.
 - `POST /orders/{id}/damage-marks` takes `{"view", "x", "y", "damage_type", "note"}` and marks a
   damage the vehicle already has on one of the five views of the car (`left`, `right`, `top`,
   `front`, `rear`). `x` and `y` are the position on that view, from 0 to 1, so the mark can be drawn

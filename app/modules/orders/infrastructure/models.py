@@ -15,6 +15,7 @@ from sqlalchemy import (
     Uuid,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modules.orders.domain.damage import MAX_DAMAGE_NOTE_LENGTH, DamageType, DamageView
@@ -105,6 +106,8 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
     # The private link of the customer. Stored as it is, because the staff copies it again from the order.
     tracking_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     tracking_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {"customer": {...}, "vehicle": {...}} as they were when the order was closed; null while it is open.
+    closed_snapshot: Mapped[dict[str, dict[str, str | None]] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class OrderInventoryItemModel(UUIDPrimaryKey, CreatedAt, Base):

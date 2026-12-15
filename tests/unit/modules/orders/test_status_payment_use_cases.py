@@ -47,6 +47,7 @@ from app.modules.orders.domain.notification import (
     StorageCharge,
 )
 from app.modules.orders.domain.order import OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.domain.parties import OrderParties
 from app.modules.orders.domain.payment import MAX_PAYMENTS, Balance, Payment, PaymentMethod
 from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
 from app.shared.domain.errors import DomainError
@@ -207,7 +208,8 @@ def test_delivering_dates_the_delivery_with_the_clock(start: OrderStatus) -> Non
 
     detail = _move(world, order.id, DELIVERED)
 
-    assert detail.order == replace(order, status=DELIVERED, delivered_at=world.clock.now)
+    kept = OrderParties.of(world.customer, world.vehicle)
+    assert detail.order == replace(order, status=DELIVERED, delivered_at=world.clock.now, closed_with=kept)
     assert world.orders.rows[order.id] == detail.order
     assert world.orders.history[-1].changed_at == world.clock.now
     assert _summary(world) == [(world.advisor.id, AuditAction.STATUS_CHANGE, "service_order", order.id, order.id)]
@@ -224,7 +226,8 @@ def test_cancelling_keeps_the_reason_in_the_timeline_and_is_audited_as_a_cancell
 
     detail = _move(world, order.id, CANCELLED, f"  {WHY} ")
 
-    assert detail.order == replace(order, status=CANCELLED)
+    kept = OrderParties.of(world.customer, world.vehicle)
+    assert detail.order == replace(order, status=CANCELLED, closed_with=kept)
     assert detail.order.delivered_at is None
     last = world.orders.history[-1]
     assert (last.from_status, last.to_status, last.note) == (start, CANCELLED, WHY)

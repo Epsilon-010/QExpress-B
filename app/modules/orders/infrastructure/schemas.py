@@ -6,7 +6,6 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StrictBool
 
-from app.modules.customers.domain.customer import Customer
 from app.modules.orders.application.use_cases import (
     AddDamageMarkCommand,
     AddPaymentCommand,
@@ -44,6 +43,7 @@ from app.modules.orders.domain.order import (
     FuelLevel,
     OrderStatus,
 )
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.modules.orders.domain.payment import MAX_PAYMENT_CENTS, Balance, PaymentMethod
 from app.modules.orders.domain.tracking import SharedLink
 from app.modules.orders.domain.work import (
@@ -55,7 +55,6 @@ from app.modules.orders.domain.work import (
     WorkStatus,
     WorkTotals,
 )
-from app.modules.vehicles.domain.vehicle import Vehicle
 from app.shared.domain.pagination import Page
 from app.shared.infrastructure.http.fields import (
     OPTIONAL_TEXT_PATTERN,
@@ -555,16 +554,30 @@ class InventoryConceptList(BaseModel):
 
 
 class CustomerSummary(BaseModel):
+    """The customer of an order: as it is now while the order is open, as it was when it was closed after that."""
+
     id: UUID
     name: str
     phone: str
+    address: str | None
+    postal_code: str | None
+    rfc: str | None
 
     @classmethod
-    def from_domain(cls, customer: Customer) -> Self:
-        return cls(id=customer.id, name=customer.name, phone=customer.phone)
+    def from_domain(cls, customer: CustomerRecord) -> Self:
+        return cls(
+            id=customer.id,
+            name=customer.name,
+            phone=customer.phone,
+            address=customer.address,
+            postal_code=customer.postal_code,
+            rfc=customer.rfc,
+        )
 
 
 class VehicleSummary(BaseModel):
+    """The vehicle of an order: as it is now while the order is open, as it was when it was closed after that."""
+
     id: UUID
     brand: str
     model: str
@@ -572,9 +585,10 @@ class VehicleSummary(BaseModel):
     color: str | None
     plates: str | None
     vin: str | None
+    engine_number: str | None
 
     @classmethod
-    def from_domain(cls, vehicle: Vehicle) -> Self:
+    def from_domain(cls, vehicle: VehicleRecord) -> Self:
         return cls(
             id=vehicle.id,
             brand=vehicle.brand,
@@ -583,6 +597,7 @@ class VehicleSummary(BaseModel):
             color=vehicle.color,
             plates=vehicle.plates,
             vin=vehicle.vin,
+            engine_number=vehicle.engine_number,
         )
 
 

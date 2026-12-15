@@ -324,7 +324,12 @@ class InMemoryOrders:
         self.rows[order.id] = order
 
     def update_status(self, order: ServiceOrder) -> None:
-        self.rows[order.id] = replace(self.rows[order.id], status=order.status, delivered_at=order.delivered_at)
+        self.rows[order.id] = replace(
+            self.rows[order.id],
+            status=order.status,
+            delivered_at=order.delivered_at,
+            closed_with=order.closed_with,
+        )
 
     def save_tracking_link(self, order: ServiceOrder) -> None:
         self.rows[order.id] = replace(self.rows[order.id], tracking=order.tracking)

@@ -72,6 +72,7 @@ ORDER_FIELDS = {
     "created_at",
 }
 LIST_FIELDS = {"id", "folio_number", "status", "received_at", "promised_at", "delivered_at", "customer", "vehicle"}
+NO_CUSTOMER_DATA = {"address": None, "postal_code": None, "rfc": None}
 ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("GET", CONCEPTS, None),
     ("GET", ORDERS, None),
@@ -218,7 +219,7 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
         "id": str(order_id),
         "folio_number": 1,
         "status": "received",
-        "customer": {"id": str(customer.id), "name": "Customer 1", "phone": "5551234567"},
+        "customer": NO_CUSTOMER_DATA | {"id": str(customer.id), "name": "Customer 1", "phone": "5551234567"},
         "vehicle": {
             "id": str(vehicle.id),
             "brand": "Nissan",
@@ -227,6 +228,7 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
             "color": "red",
             "plates": "ABC7890",
             "vin": None,
+            "engine_number": None,
         },
         "advisor_id": str(admin.id),
         "advisor_name": "Admin 1",
@@ -874,7 +876,11 @@ def test_orders_are_listed_newest_first_and_filtered(
     assert everything.json()["items"][0] == {key: newest[key] for key in LIST_FIELDS}
     assert everything.json()["items"][2] == {key: oldest[key] for key in LIST_FIELDS}
     assert page.json() == {"items": [{key: middle[key] for key in LIST_FIELDS} | {"status": "finished"}], "total": 3}
-    assert page.json()["items"][0]["customer"] == {"id": str(other.id), "name": "Customer 2", "phone": "5551234567"}
+    assert page.json()["items"][0]["customer"] == NO_CUSTOMER_DATA | {
+        "id": str(other.id),
+        "name": "Customer 2",
+        "phone": "5551234567",
+    }
     assert page.json()["items"][0]["vehicle"]["plates"] == "XYZ99"
 
     def listed(**params: object) -> tuple[list[int], int]:

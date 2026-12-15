@@ -111,7 +111,11 @@ def list_orders(  # noqa: PLR0913, PLR0917 - one parameter per filter of the lis
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     offset: PageOffset = 0,
 ) -> OrderPage:
-    """Orders, the most recently received first. `q` is a folio number, part of the customer's name or of the plates."""
+    """Orders, the most recently received first.
+
+    `q` is a folio (`8`, `G8` or `G-8`), part of the name of the customer or part of the plates, as the
+    listing shows them: a closed order is found by the customer and the vehicle it was closed with.
+    """
     page = use_case(q=q, status=status, customer_id=customer_id, vehicle_id=vehicle_id, limit=limit, offset=offset)
     return OrderPage.from_domain(page)
 

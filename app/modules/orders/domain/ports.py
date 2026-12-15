@@ -30,7 +30,7 @@ class OrderRepository(Protocol):
         """Save the reception fields of an existing order."""
 
     def update_status(self, order: ServiceOrder) -> None:
-        """Save the status of an existing order and the date it was delivered."""
+        """Save the status of an existing order, the date it was delivered and what it keeps once closed."""
 
     def save_tracking_link(self, order: ServiceOrder) -> None:
         """Save the link of an existing order in place of the one it had."""

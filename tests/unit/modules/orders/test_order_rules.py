@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ from app.modules.orders.domain.order import (
     normalize_received_at,
     normalize_tower,
 )
+from app.modules.orders.domain.parties import CustomerRecord, OrderParties, VehicleRecord
 
 RECEIVED = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 
@@ -191,6 +193,16 @@ def test_the_audit_snapshot_lists_the_reception_fields_as_json_values() -> None:
     assert _order().audit_snapshot()["promised_at"] is None
 
 
+@pytest.mark.parametrize("text", ["8", "G8", "g8", "G-8", "g-8", " G-8 ", "G-0008"])
+def test_a_search_reads_the_folio_as_it_is_shown(text: str) -> None:
+    assert OrderSearch.parse(text) == OrderSearch(text=text.strip(), folio_number=8)
+
+
+@pytest.mark.parametrize("text", ["G", "G-", "G--8", "G 8", "-8", "GG8", "H-8", "8G", "G-0", "G-2147483648", "G-٨"])
+def test_anything_else_is_only_text(text: str) -> None:
+    assert OrderSearch.parse(text) == OrderSearch(text=text, folio_number=None)
+
+
 def test_a_search_reads_a_folio_number_only_from_digits() -> None:
     assert OrderSearch.parse(None) is None
     assert OrderSearch.parse("  ") is None
@@ -227,3 +239,21 @@ def test_a_match_is_the_folio_or_one_of_the_customers_or_one_of_the_vehicles() -
     assert OrderQuery(match=OrderMatch(None, frozenset({order.customer_id}), frozenset())).accepts(order)
     assert OrderQuery(match=OrderMatch(None, frozenset(), frozenset({order.vehicle_id}))).accepts(order)
     assert not OrderQuery(status=OrderStatus.FINISHED, match=OrderMatch(7, frozenset(), frozenset())).accepts(order)
+
+
+def test_a_closed_order_is_matched_by_what_it_kept_and_not_by_who_its_customer_is_now() -> None:
+    order = _order()
+    kept = OrderParties(
+        CustomerRecord(order.customer_id, "Customer 1", "5551234567", None, None, None),
+        VehicleRecord(order.vehicle_id, "Nissan", "Versa", None, None, "ABC7890", None, None),
+    )
+    closed = replace(order, status=OrderStatus.DELIVERED, closed_with=kept)
+    ids = (frozenset({order.customer_id}), frozenset({order.vehicle_id}))
+
+    assert not OrderMatch(None, *ids).matches(closed)
+    assert not OrderMatch(None, *ids, name="renamed", plates="ZZZ").matches(closed)
+    assert OrderMatch(None, *ids, name="CUSTOMER", plates=None).matches(closed)
+    assert OrderMatch(None, *ids, name="c78", plates="C78").matches(closed)
+    assert OrderMatch(7, frozenset(), frozenset()).matches(closed)
+    # An open order has kept nothing: only the ids say who its customer is.
+    assert not OrderMatch(None, frozenset(), frozenset(), name="Customer", plates="ABC").matches(order)

@@ -31,6 +31,7 @@ from app.modules.orders.domain.errors import (
 )
 from app.modules.orders.domain.inventory import InventoryAnswer, InventoryConcept, Section, ValueType
 from app.modules.orders.domain.order import CLOSED_STATUSES, FuelLevel, OrderStatus, ServiceOrder
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.modules.users.application.use_cases import UserLookup
 from app.modules.users.domain.user import Role, User
 from app.modules.vehicles.application.use_cases import VehicleLookup
@@ -245,7 +246,9 @@ def test_receiving_a_vehicle_creates_the_order_its_timeline_and_its_audit_entry_
     assert entry.changes["folio_number"] == {"before": None, "after": 1}
     assert entry.changes["fuel_level"] == {"before": None, "after": "1/2"}
 
-    assert (detail.customer, detail.vehicle, detail.advisor_name) == (world.customer, world.vehicle, "Staff 1")
+    assert detail.customer == CustomerRecord.of(world.customer)
+    assert detail.vehicle == VehicleRecord.of(world.vehicle)
+    assert detail.advisor_name == "Staff 1"
     assert detail.inventory == []
     assert [(step.change, step.changed_by_name) for step in detail.history] == [(change, "Staff 1")]
 
@@ -605,8 +608,8 @@ def test_an_order_is_read_with_its_customer_vehicle_advisor_inventory_and_timeli
 
     assert (detail.order, detail.customer, detail.vehicle, detail.advisor_name) == (
         order,
-        world.customer,
-        world.vehicle,
+        CustomerRecord.of(world.customer),
+        VehicleRecord.of(world.vehicle),
         "Staff 1",
     )
     assert detail.inventory == world.orders.inventories[order.id]
@@ -630,8 +633,8 @@ def test_orders_are_listed_newest_first_in_pages_with_their_customer_and_vehicle
     page = listing(q=None, status=None, customer_id=None, vehicle_id=None, limit=2, offset=1)
 
     assert [(s.order.id, s.customer, s.vehicle) for s in page.items] == [
-        (middle.id, second_customer, truck),
-        (oldest.id, world.customer, world.vehicle),
+        (middle.id, CustomerRecord.of(second_customer), VehicleRecord.of(truck)),
+        (oldest.id, CustomerRecord.of(world.customer), VehicleRecord.of(world.vehicle)),
     ]
     assert page.total == 3
     assert world.list() == ([newest.folio_number, middle.folio_number, oldest.folio_number], 3)

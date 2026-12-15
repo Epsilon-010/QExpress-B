@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditAction
-from app.modules.customers.domain.customer import Customer
+from app.modules.orders.application.parties import PartiesLookup
 from app.modules.orders.domain.damage import (
     DAMAGE_MARK_AUDIT_ENTITY,
     DamageMark,
@@ -67,6 +67,7 @@ from app.modules.orders.domain.order import (
     normalize_tower,
     status_note,
 )
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.modules.orders.domain.payment import (
     PAYMENT_AUDIT_ENTITY,
     Balance,
@@ -100,7 +101,7 @@ from app.modules.orders.domain.work import (
     normalize_work_description,
 )
 from app.modules.vehicles.domain.errors import VehicleNotFoundError
-from app.modules.vehicles.domain.vehicle import Vehicle
+from app.modules.vehicles.domain.vehicle import VehicleSearch
 from app.shared.application.fields import changed, given
 from app.shared.application.unit_of_work import UnitOfWork
 from app.shared.domain.clock import Clock, utc_now
@@ -214,8 +215,8 @@ class OrderSummary:
     """A row of the listing."""
 
     order: ServiceOrder
-    customer: Customer
-    vehicle: Vehicle
+    customer: CustomerRecord
+    vehicle: VehicleRecord
 
 
 @dataclass(frozen=True)
@@ -241,8 +242,8 @@ class OrderDetail:
     """An order with everything its screen shows."""
 
     order: ServiceOrder
-    customer: Customer
-    vehicle: Vehicle
+    customer: CustomerRecord
+    vehicle: VehicleRecord
     advisor_name: str
     inventory: list[InventoryItem]
     damage_marks: list[DamageMark]
@@ -281,8 +282,7 @@ class OrderDetails:
         public_url: str,
     ) -> None:
         self._orders = orders
-        self._customers = customers
-        self._vehicles = vehicles
+        self._parties = PartiesLookup(customers, vehicles)
         self._users = users
         self._workers = workers
         self._clock = clock
@@ -306,6 +306,10 @@ class OrderDetails:
             return Balance.of(0, 0, payments)
         return Balance.of(totals.total_cents, storage.fee_cents, payments)
 
+    def closed(self, order: ServiceOrder) -> ServiceOrder:
+        """The order just closed, keeping the customer and the vehicle it shows today."""
+        return replace(order, closed_with=self._parties.of(order))
+
     def balance(self, order: ServiceOrder) -> Balance:
         """What the order costs and what was paid, as its detail shows it."""
         storage = self._storage(order, self._orders.notifications(order.id), self._orders.status_history(order.id))
@@ -313,8 +317,8 @@ class OrderDetails:
         return self._balance(order, totals, storage, self._orders.payments(order.id))
 
     def __call__(self, order: ServiceOrder) -> OrderDetail:
-        [customer] = self._customers.find_many([order.customer_id])
-        [vehicle] = self._vehicles.find_many([order.vehicle_id])
+        parties = self._parties.of(order)
+        vehicle = parties.vehicle
         history = self._orders.status_history(order.id)
         work = self._orders.work_items(order.id)
         notices = self._orders.notifications(order.id)
@@ -330,7 +334,7 @@ class OrderDetails:
         storage = self._storage(order, notices, history)
         return OrderDetail(
             order=order,
-            customer=customer,
+            customer=parties.customer,
             vehicle=vehicle,
             advisor_name=names[order.advisor_id],
             inventory=self._orders.inventory(order.id),
@@ -440,14 +444,18 @@ class ListOrders:
         self._orders = orders
         self._customers = customers
         self._vehicles = vehicles
+        self._parties = PartiesLookup(customers, vehicles)
 
     def _match(self, search: OrderSearch | None) -> OrderMatch | None:
         if search is None:
             return None
+        written = VehicleSearch.parse(search.text)
         return OrderMatch(
             folio_number=search.folio_number,
             customer_ids=frozenset(self._customers.ids_named(search.text)),
             vehicle_ids=frozenset(self._vehicles.ids_with_plates(search.text)),
+            name=search.text,
+            plates=written.code if written else None,
         )
 
     def __call__(  # noqa: PLR0913 - the filters of the listing, all by keyword
@@ -460,14 +468,13 @@ class ListOrders:
         limit: int,
         offset: int,
     ) -> Page[OrderSummary]:
-        """`q` is a folio number, part of the customer's name or part of the plates."""
+        """`q` is a folio, part of the customer's name or part of the plates, as the listing shows them."""
         query = OrderQuery(
             status=status, customer_id=customer_id, vehicle_id=vehicle_id, match=self._match(OrderSearch.parse(q))
         )
         page = self._orders.search(query, limit, offset)
-        customers = {c.id: c for c in self._customers.find_many({order.customer_id for order in page.items})}
-        vehicles = {v.id: v for v in self._vehicles.find_many({order.vehicle_id for order in page.items})}
-        items = [OrderSummary(order, customers[order.customer_id], vehicles[order.vehicle_id]) for order in page.items]
+        parties = self._parties.of_many(page.items)
+        items = [OrderSummary(order, parties[order.id].customer, parties[order.id].vehicle) for order in page.items]
         return Page(items=items, total=page.total)
 
 
@@ -863,7 +870,8 @@ def _store_move(  # noqa: PLR0913 - keyword-only description of one step of the 
 class ChangeOrderStatus:
     """Moves an order between the statuses of the workshop, delivers it or cancels it with a reason.
 
-    `notified` is not reached here: recording a notice takes a finished order there.
+    `notified` is not reached here: recording a notice takes a finished order there. An order that is
+    closed keeps its customer and its vehicle as they are at that moment.
     """
 
     def __init__(
@@ -888,6 +896,8 @@ class ChangeOrderStatus:
             moved = current.moved_to(status, now)
             if moved.status is OrderStatus.DELIVERED:
                 ensure_work_is_over(self._orders.work_items(order_id))
+            if moved.is_closed:
+                moved = self._details.closed(moved)
             _store_move(
                 self._orders,
                 self._audit,
