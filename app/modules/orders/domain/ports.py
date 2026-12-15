@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.customers.domain.customer import Customer
+from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
 from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
 from app.modules.users.domain.user import User
@@ -42,6 +43,21 @@ class OrderRepository(Protocol):
 
     def replace_inventory(self, order_id: UUID, items: Sequence[InventoryItem]) -> None:
         """Make `items` the whole inventory of the order."""
+
+    def damage_marks(self, order_id: UUID) -> list[DamageMark]:
+        """The marks of the order on the damage diagram, oldest first."""
+
+    def count_damage_marks(self, order_id: UUID) -> int: ...
+
+    def get_damage_mark(self, order_id: UUID, mark_id: UUID) -> DamageMark | None:
+        """The mark, only when it belongs to that order."""
+
+    def add_damage_mark(self, mark: DamageMark) -> None: ...
+
+    def update_damage_mark(self, mark: DamageMark) -> None:
+        """Save the kind of damage and the note of an existing mark; its place on the diagram stays."""
+
+    def remove_damage_mark(self, mark_id: UUID) -> None: ...
 
 
 class InventoryCatalog(Protocol):

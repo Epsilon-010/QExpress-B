@@ -45,8 +45,24 @@ class DuplicateInventoryConceptError(InvalidValueError):
     detail = "An inventory concept is repeated"
 
 
+class InvalidDamagePositionError(InvalidValueError):
+    detail = "Invalid damage mark position"
+
+
+class InvalidDamageNoteError(InvalidValueError):
+    detail = "Invalid damage mark note"
+
+
 class OrderNotFoundError(NotFoundError):
     detail = "Order not found"
+
+
+class DamageMarkNotFoundError(NotFoundError):
+    detail = "Damage mark not found"
+
+
+class TooManyDamageMarksError(ConflictError):
+    detail = "This order already has the most damage marks allowed"
 
 
 class PromisedBeforeReceptionError(ConflictError):

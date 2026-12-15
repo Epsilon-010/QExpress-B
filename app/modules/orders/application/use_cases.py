@@ -8,7 +8,20 @@ from uuid import UUID, uuid4
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditAction
 from app.modules.customers.domain.customer import Customer
-from app.modules.orders.domain.errors import OrderNotFoundError, VehicleOfAnotherCustomerError
+from app.modules.orders.domain.damage import (
+    DAMAGE_MARK_AUDIT_ENTITY,
+    DamageMark,
+    DamageType,
+    DamageView,
+    ensure_room_for_another_mark,
+    normalize_coordinate,
+    normalize_damage_note,
+)
+from app.modules.orders.domain.errors import (
+    DamageMarkNotFoundError,
+    OrderNotFoundError,
+    VehicleOfAnotherCustomerError,
+)
 from app.modules.orders.domain.inventory import (
     INVENTORY_AUDIT_ENTITY,
     InventoryAnswer,
@@ -79,6 +92,23 @@ class UpdateOrderCommand:
 
 
 @dataclass(frozen=True)
+class AddDamageMarkCommand:
+    view: DamageView
+    x: float
+    y: float
+    damage_type: DamageType
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class UpdateDamageMarkCommand:
+    """`None` leaves a field as it is; blank text clears the note."""
+
+    damage_type: DamageType | None = None
+    note: str | None = None
+
+
+@dataclass(frozen=True)
 class OrderSummary:
     """A row of the listing."""
 
@@ -102,11 +132,12 @@ class OrderDetail:
     vehicle: Vehicle
     advisor_name: str
     inventory: list[InventoryItem]
+    damage_marks: list[DamageMark]
     history: list[TimelineStep]
 
 
 class OrderDetails:
-    """Completes an order with its customer, vehicle, advisor, inventory and timeline."""
+    """Completes an order with its customer, vehicle, advisor, inventory, damage marks and timeline."""
 
     def __init__(
         self, orders: OrderRepository, customers: CustomerDirectory, vehicles: VehicleDirectory, users: UserDirectory
@@ -132,6 +163,7 @@ class OrderDetails:
             vehicle=vehicle,
             advisor_name=names[order.advisor_id],
             inventory=self._orders.inventory(order.id),
+            damage_marks=self._orders.damage_marks(order.id),
             history=[TimelineStep(change, names[change.changed_by]) for change in history],
         )
 
@@ -261,6 +293,19 @@ class GetOrder:
         return self._details(order)
 
 
+def _open_order_for_update(orders: OrderRepository, order_id: UUID) -> ServiceOrder:
+    """The order, locked until the transaction ends, once it is known that it can still be edited.
+
+    The lock makes two changes to the detail of one order (its inventory, its damage marks) wait
+    for each other.
+    """
+    order = orders.get_for_update(order_id)
+    if order is None:
+        raise OrderNotFoundError
+    order.ensure_editable()
+    return order
+
+
 class UpdateOrder:
     """Changes the reception fields. The status, the customer, the vehicle and the folio are not edited here."""
 
@@ -272,10 +317,7 @@ class UpdateOrder:
 
     def __call__(self, actor_id: UUID, order_id: UUID, command: UpdateOrderCommand) -> OrderDetail:
         with self._uow:
-            current = self._orders.get_for_update(order_id)
-            if current is None:
-                raise OrderNotFoundError
-            current.ensure_editable()
+            current = _open_order_for_update(self._orders, order_id)
             received_at = current.received_at
             updated = replace(
                 current,
@@ -323,11 +365,7 @@ class ReplaceInventory:
 
     def __call__(self, actor_id: UUID, order_id: UUID, answers: Sequence[InventoryAnswer]) -> OrderDetail:
         with self._uow:
-            # The lock on the order makes two replacements of the same inventory wait for each other.
-            order = self._orders.get_for_update(order_id)
-            if order is None:
-                raise OrderNotFoundError
-            order.ensure_editable()
+            order = _open_order_for_update(self._orders, order_id)
             items = build_inventory(order_id, answers, self._catalog.list_active())
             before = inventory_snapshot(self._orders.inventory(order_id))
             after = inventory_snapshot(items)
@@ -344,6 +382,106 @@ class ReplaceInventory:
                 )
                 self._uow.commit()
         return self._details(order)
+
+
+def _mark_of(orders: OrderRepository, order_id: UUID, mark_id: UUID) -> DamageMark:
+    mark = orders.get_damage_mark(order_id, mark_id)
+    if mark is None:
+        raise DamageMarkNotFoundError
+    return mark
+
+
+class AddDamageMark:
+    """Marks on the diagram a damage the vehicle already has."""
+
+    def __init__(self, uow: UnitOfWork, orders: OrderRepository, audit: AuditTrail, clock: Clock = utc_now) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._audit = audit
+        self._clock = clock
+
+    def __call__(self, actor_id: UUID, order_id: UUID, command: AddDamageMarkCommand) -> DamageMark:
+        mark = DamageMark(
+            id=uuid4(),
+            order_id=order_id,
+            view=command.view,
+            x=normalize_coordinate(command.x),
+            y=normalize_coordinate(command.y),
+            damage_type=command.damage_type,
+            note=given(command.note, normalize_damage_note),
+            created_at=self._clock(),
+        )
+        with self._uow:
+            _open_order_for_update(self._orders, order_id)
+            # Counted under the lock: two marks added at the same time cannot both take the last place.
+            ensure_room_for_another_mark(self._orders.count_damage_marks(order_id))
+            self._orders.add_damage_mark(mark)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.CREATE,
+                entity_type=DAMAGE_MARK_AUDIT_ENTITY,
+                entity_id=mark.id,
+                after=mark.audit_snapshot(),
+                order_id=order_id,
+            )
+            self._uow.commit()
+        return mark
+
+
+class UpdateDamageMark:
+    """Corrects the kind of damage or the note of a mark. Its view and its position are not edited."""
+
+    def __init__(self, uow: UnitOfWork, orders: OrderRepository, audit: AuditTrail) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._audit = audit
+
+    def __call__(self, actor_id: UUID, order_id: UUID, mark_id: UUID, command: UpdateDamageMarkCommand) -> DamageMark:
+        with self._uow:
+            _open_order_for_update(self._orders, order_id)
+            current = _mark_of(self._orders, order_id, mark_id)
+            updated = replace(
+                current,
+                damage_type=command.damage_type or current.damage_type,
+                note=changed(command.note, current.note, normalize_damage_note),
+            )
+            if updated != current:
+                self._orders.update_damage_mark(updated)
+                self._audit.record(
+                    actor_id=actor_id,
+                    action=AuditAction.UPDATE,
+                    entity_type=DAMAGE_MARK_AUDIT_ENTITY,
+                    entity_id=mark_id,
+                    before=current.audit_snapshot(),
+                    after=updated.audit_snapshot(),
+                    order_id=order_id,
+                )
+                self._uow.commit()
+        return updated
+
+
+class RemoveDamageMark:
+    """Takes a mark off the diagram. What it was stays in the audit trail."""
+
+    def __init__(self, uow: UnitOfWork, orders: OrderRepository, audit: AuditTrail) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._audit = audit
+
+    def __call__(self, actor_id: UUID, order_id: UUID, mark_id: UUID) -> None:
+        with self._uow:
+            _open_order_for_update(self._orders, order_id)
+            mark = _mark_of(self._orders, order_id, mark_id)
+            self._orders.remove_damage_mark(mark_id)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.DELETE,
+                entity_type=DAMAGE_MARK_AUDIT_ENTITY,
+                entity_id=mark_id,
+                before=mark.audit_snapshot(),
+                order_id=order_id,
+            )
+            self._uow.commit()
 
 
 class ListInventoryConcepts:

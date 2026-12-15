@@ -5,6 +5,7 @@ from app.modules.auth.infrastructure.models import LoginAttemptModel, RefreshTok
 from app.modules.customers.infrastructure.models import CustomerModel
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
+    OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
     ServiceOrderModel,
@@ -18,6 +19,7 @@ __all__ = [
     "CustomerModel",
     "InventoryConceptModel",
     "LoginAttemptModel",
+    "OrderDamageMarkModel",
     "OrderInventoryItemModel",
     "OrderStatusHistoryModel",
     "RefreshTokenModel",

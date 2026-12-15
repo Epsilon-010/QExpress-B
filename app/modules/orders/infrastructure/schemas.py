@@ -8,12 +8,15 @@ from pydantic import AwareDatetime, BaseModel, Field, StrictBool
 
 from app.modules.customers.domain.customer import Customer
 from app.modules.orders.application.use_cases import (
+    AddDamageMarkCommand,
     CreateOrderCommand,
     OrderDetail,
     OrderSummary,
     TimelineStep,
+    UpdateDamageMarkCommand,
     UpdateOrderCommand,
 )
+from app.modules.orders.domain.damage import MAX_DAMAGE_NOTE_LENGTH, DamageMark, DamageType, DamageView
 from app.modules.orders.domain.inventory import (
     MAX_INVENTORY_NOTE_LENGTH,
     InventoryAnswer,
@@ -48,6 +51,9 @@ Tower = Annotated[str, Field(max_length=MAX_TOWER_LENGTH, pattern=OPTIONAL_TEXT_
 ColorTag = Annotated[str, Field(max_length=MAX_COLOR_TAG_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
 Notes = Annotated[str, Field(max_length=MAX_NOTES_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
 InventoryNote = Annotated[str, Field(max_length=MAX_INVENTORY_NOTE_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
+# A position along one side of a drawing of the car: 0 is one edge and 1 the opposite one.
+Coordinate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+DamageNote = Annotated[str, Field(max_length=MAX_DAMAGE_NOTE_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
 
 
 class OrderCreate(Input):
@@ -126,6 +132,59 @@ class InventoryReplace(Input):
 
     def to_answers(self) -> list[InventoryAnswer]:
         return [InventoryAnswer(item.concept_id, item.present, item.note) for item in self.items]
+
+
+class DamageMarkCreate(Input):
+    """A damage the vehicle already has, marked on one of the five views of the car.
+
+    `x` and `y` are the position on that view, from 0 to 1, whatever the size it is drawn at.
+    A blank note is stored as no note. An order holds a limited number of marks (409 beyond it).
+    """
+
+    view: DamageView
+    x: Coordinate
+    y: Coordinate
+    damage_type: DamageType
+    note: DamageNote | None = None
+
+    def to_command(self) -> AddDamageMarkCommand:
+        return AddDamageMarkCommand(view=self.view, x=self.x, y=self.y, damage_type=self.damage_type, note=self.note)
+
+
+class DamageMarkUpdate(Input):
+    """Send only the fields to change; a missing or null field is left as it is.
+
+    An empty string clears the note. The view and the position of a mark are not changed: remove
+    the mark and add another.
+    """
+
+    damage_type: DamageType | None = None
+    note: DamageNote | None = None
+
+    def to_command(self) -> UpdateDamageMarkCommand:
+        return UpdateDamageMarkCommand(damage_type=self.damage_type, note=self.note)
+
+
+class DamageMarkOut(BaseModel):
+    id: UUID
+    view: DamageView
+    x: float
+    y: float
+    damage_type: DamageType
+    note: str | None
+    created_at: datetime
+
+    @classmethod
+    def from_domain(cls, mark: DamageMark) -> Self:
+        return cls(
+            id=mark.id,
+            view=mark.view,
+            x=mark.x,
+            y=mark.y,
+            damage_type=mark.damage_type,
+            note=mark.note,
+            created_at=mark.created_at,
+        )
 
 
 class InventoryConceptOut(BaseModel):
@@ -224,7 +283,7 @@ class StatusChangeOut(BaseModel):
 
 
 class OrderOut(BaseModel):
-    """`inventory` follows the order of the catalog; `status_history` goes from the oldest step to the newest."""
+    """`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first."""
 
     id: UUID
     folio_number: int
@@ -243,6 +302,7 @@ class OrderOut(BaseModel):
     notify_phone: str | None
     notes: str | None
     inventory: list[InventoryItemOut]
+    damage_marks: list[DamageMarkOut]
     status_history: list[StatusChangeOut]
     created_at: datetime
 
@@ -267,6 +327,7 @@ class OrderOut(BaseModel):
             notify_phone=order.notify_phone,
             notes=order.notes,
             inventory=[InventoryItemOut.from_domain(item) for item in detail.inventory],
+            damage_marks=[DamageMarkOut.from_domain(mark) for mark in detail.damage_marks],
             status_history=[StatusChangeOut.from_domain(step) for step in detail.history],
             created_at=order.created_at,
         )
