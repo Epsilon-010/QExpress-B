@@ -10,11 +10,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, select, update
 from sqlalchemy.orm import Session
 
-from app.main import create_app
 from app.modules.customers.domain.customer import Customer
 from app.modules.orders.domain.inventory_catalog import INVENTORY_CATALOG
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
+    OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
     ServiceOrderModel,
@@ -22,8 +22,6 @@ from app.modules.orders.infrastructure.models import (
 from app.modules.orders.infrastructure.repository import SqlAlchemyOrderRepository
 from app.modules.users.domain.user import User
 from app.modules.vehicles.domain.vehicle import Vehicle
-from app.shared.infrastructure.config import Settings
-from app.shared.infrastructure.database import get_session
 from tests.conftest import BASE_URL
 from tests.integration.modules.support import (
     STAFF_EMAIL,
@@ -58,6 +56,7 @@ ORDER_FIELDS = {
     "notify_phone",
     "notes",
     "inventory",
+    "damage_marks",
     "status_history",
     "created_at",
 }
@@ -69,18 +68,11 @@ ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("GET", f"{ORDERS}/{uuid4()}", None),
     ("PATCH", f"{ORDERS}/{uuid4()}", {"tower": "3"}),
     ("PUT", f"{ORDERS}/{uuid4()}/inventory", {"items": []}),
+    ("POST", f"{ORDERS}/{uuid4()}/damage-marks", {"view": "left", "x": 0.5, "y": 0.5, "damage_type": "dent"}),
+    ("PATCH", f"{ORDERS}/{uuid4()}/damage-marks/{uuid4()}", {"note": "deep"}),
+    ("DELETE", f"{ORDERS}/{uuid4()}/damage-marks/{uuid4()}", None),
 ]
-ROUTE_IDS = ["concepts", "list", "create", "get", "update", "inventory"]
-
-
-@pytest.fixture
-def customer(session: Session) -> Customer:
-    return store_customer(session)
-
-
-@pytest.fixture
-def vehicle(session: Session, customer: Customer) -> Vehicle:
-    return store_vehicle(session, customer.id, color="red", plates="ABC7890")
+ROUTE_IDS = ["concepts", "list", "create", "get", "update", "inventory", "add-mark", "update-mark", "remove-mark"]
 
 
 @pytest.fixture
@@ -129,8 +121,9 @@ def _nothing_was_stored(session: Session) -> bool:
         count(session, ServiceOrderModel),
         count(session, OrderStatusHistoryModel),
         count(session, OrderInventoryItemModel),
+        count(session, OrderDamageMarkModel),
         audit_rows(session),
-    ) == (0, 0, 0, [])
+    ) == (0, 0, 0, 0, [])
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=ROUTE_IDS)
@@ -224,6 +217,7 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
         "notify_phone": "555 000 1111",
         "notes": "noisy brakes",
         "inventory": [],
+        "damage_marks": [],
         "status_history": [
             {
                 "id": history_id,
@@ -400,19 +394,6 @@ def test_a_folio_taken_by_another_order_is_a_409_and_stores_nothing_more(
     session.rollback()
     assert (count(session, ServiceOrderModel), count(session, OrderStatusHistoryModel)) == (1, 1)
     assert len(audit_rows(session)) == 1
-
-
-@pytest.fixture
-def concurrent_app(settings: Settings, engine: Engine, clean_database: None) -> FastAPI:
-    """The app with one database session per request, as in production, so requests really overlap."""
-
-    def per_request_session() -> Iterator[Session]:
-        with Session(engine, expire_on_commit=False) as session:
-            yield session
-
-    app = create_app(settings)
-    app.dependency_overrides[get_session] = per_request_session
-    return app
 
 
 def test_orders_created_at_the_same_time_get_distinct_consecutive_folios(

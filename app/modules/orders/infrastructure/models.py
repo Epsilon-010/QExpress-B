@@ -2,9 +2,21 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint, Uuid, true
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Double,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.modules.orders.domain.damage import MAX_DAMAGE_NOTE_LENGTH, DamageType, DamageView
 from app.modules.orders.domain.inventory import (
     MAX_CONCEPT_NAME_LENGTH,
     MAX_INVENTORY_NOTE_LENGTH,
@@ -92,6 +104,26 @@ class OrderInventoryItemModel(UUIDPrimaryKey, CreatedAt, Base):
     # Null for a text concept, whose value is the note.
     present: Mapped[bool | None] = mapped_column(Boolean)
     note: Mapped[str | None] = mapped_column(String(MAX_INVENTORY_NOTE_LENGTH))
+
+
+class OrderDamageMarkModel(UUIDPrimaryKey, CreatedAt, Base):
+    """A mark on the damage diagram. `x` and `y` are a position on the view, from 0 to 1."""
+
+    __tablename__ = "order_damage_marks"
+    __table_args__ = (
+        CheckConstraint(_one_of("view", DamageView), name="view"),
+        CheckConstraint(_one_of("damage_type", DamageType), name="damage_type"),
+        # NaN sorts above every number in Postgres, so the range also keeps it out.
+        CheckConstraint("x BETWEEN 0 AND 1", name="x"),
+        CheckConstraint("y BETWEEN 0 AND 1", name="y"),
+    )
+
+    order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
+    view: Mapped[str] = mapped_column(String(10))
+    x: Mapped[float] = mapped_column(Double)
+    y: Mapped[float] = mapped_column(Double)
+    damage_type: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(String(MAX_DAMAGE_NOTE_LENGTH))
 
 
 class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):

@@ -6,11 +6,13 @@ from sqlalchemy import ColumnElement, Select, case, delete, false, func, or_, se
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
 from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
+    OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
     ServiceOrderModel,
@@ -65,6 +67,19 @@ def _to_status_change(model: OrderStatusHistoryModel) -> StatusChange:
 def _to_item(model: OrderInventoryItemModel) -> InventoryItem:
     return InventoryItem(
         id=model.id, order_id=model.order_id, concept_id=model.concept_id, present=model.present, note=model.note
+    )
+
+
+def _to_mark(model: OrderDamageMarkModel) -> DamageMark:
+    return DamageMark(
+        id=model.id,
+        order_id=model.order_id,
+        view=DamageView(model.view),
+        x=model.x,
+        y=model.y,
+        damage_type=DamageType(model.damage_type),
+        note=model.note,
+        created_at=model.created_at.astimezone(UTC),
     )
 
 
@@ -226,6 +241,53 @@ class SqlAlchemyOrderRepository:
             for item in items
         )
         self._session.flush()
+
+    def _mark_row(self, mark_id: UUID) -> OrderDamageMarkModel | None:
+        statement = select(OrderDamageMarkModel).where(OrderDamageMarkModel.id == mark_id)
+        return self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+
+    def damage_marks(self, order_id: UUID) -> list[DamageMark]:
+        statement = (
+            select(OrderDamageMarkModel)
+            .where(OrderDamageMarkModel.order_id == order_id)
+            .order_by(OrderDamageMarkModel.created_at, OrderDamageMarkModel.id)
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_mark(model) for model in rows]
+
+    def count_damage_marks(self, order_id: UUID) -> int:
+        statement = select(func.count()).select_from(OrderDamageMarkModel)
+        return self._session.scalar(statement.where(OrderDamageMarkModel.order_id == order_id)) or 0
+
+    def get_damage_mark(self, order_id: UUID, mark_id: UUID) -> DamageMark | None:
+        model = self._mark_row(mark_id)
+        return _to_mark(model) if model is not None and model.order_id == order_id else None
+
+    def add_damage_mark(self, mark: DamageMark) -> None:
+        self._session.add(
+            OrderDamageMarkModel(
+                id=mark.id,
+                order_id=mark.order_id,
+                view=mark.view.value,
+                x=mark.x,
+                y=mark.y,
+                damage_type=mark.damage_type.value,
+                note=mark.note,
+                created_at=mark.created_at,
+            )
+        )
+        self._session.flush()
+
+    def update_damage_mark(self, mark: DamageMark) -> None:
+        model = self._mark_row(mark.id)
+        assert model is not None, "update_damage_mark() is called for a mark that was just read"
+        model.damage_type = mark.damage_type.value
+        model.note = mark.note
+        self._session.flush()
+
+    def remove_damage_mark(self, mark_id: UUID) -> None:
+        # The row goes away; what the mark was stays in the audit trail.
+        self._session.execute(delete(OrderDamageMarkModel).where(OrderDamageMarkModel.id == mark_id))
 
 
 class SqlAlchemyInventoryCatalog:

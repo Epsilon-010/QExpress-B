@@ -15,6 +15,7 @@ from app.modules.audit.infrastructure.models import AuditLogModel
 from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
 from app.modules.orders.application.use_cases import CreateOrder, CreateOrderCommand, OrderDetails
+from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryItem
 from app.modules.orders.domain.order import (
@@ -27,6 +28,7 @@ from app.modules.orders.domain.order import (
 )
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
+    OrderDamageMarkModel,
     OrderInventoryItemModel,
     OrderStatusHistoryModel,
     ServiceOrderModel,
@@ -335,6 +337,106 @@ def test_the_database_refuses_inventory_items_that_break_its_rules(world: World,
         session.rollback()
 
     assert count(session, OrderInventoryItemModel) == 0
+
+
+def _mark(order_id: UUID, **fields: object) -> DamageMark:
+    values: dict[str, object] = {
+        "view": DamageView.LEFT,
+        "x": 0.25,
+        "y": 0.75,
+        "damage_type": DamageType.DENT,
+        "note": None,
+        "created_at": RECEIVED,
+    } | fields
+    return DamageMark(id=uuid4(), order_id=order_id, **values)  # type: ignore[arg-type]  # known fields
+
+
+def test_damage_marks_round_trip_and_are_read_oldest_first_for_their_order_only(world: World, session: Session) -> None:
+    order, other = world.stored(1), world.stored(2)
+    later = _mark(order.id, view=DamageView.REAR, x=0.0, y=1.0, damage_type=DamageType.OTHER, note="bumper loose")
+    later = replace(later, created_at=RECEIVED + timedelta(minutes=1))
+    twins = sorted((_mark(order.id, x=0.1234567890123456), _mark(order.id, view=DamageView.TOP)), key=lambda m: m.id)
+    foreign = _mark(other.id, view=DamageView.FRONT, damage_type=DamageType.CRACK)
+
+    for mark in (later, twins[1], foreign, twins[0]):
+        world.orders.add_damage_mark(mark)
+    session.commit()
+
+    assert world.orders.damage_marks(order.id) == [twins[0], twins[1], later]
+    assert world.orders.damage_marks(other.id) == [foreign]
+    assert world.orders.damage_marks(uuid4()) == []
+    assert (world.orders.count_damage_marks(order.id), world.orders.count_damage_marks(other.id)) == (3, 1)
+    assert world.orders.count_damage_marks(uuid4()) == 0
+    assert world.orders.get_damage_mark(order.id, later.id) == later
+    assert world.orders.get_damage_mark(other.id, later.id) is None
+    assert world.orders.get_damage_mark(order.id, uuid4()) is None
+    row = stored_row(session, OrderDamageMarkModel, later.id)
+    assert row is not None
+    assert (row.order_id, row.view, row.x, row.y, row.damage_type, row.note, row.created_at) == (
+        order.id,
+        "rear",
+        0.0,
+        1.0,
+        "other",
+        "bumper loose",
+        RECEIVED + timedelta(minutes=1),
+    )
+
+
+def test_updating_a_mark_saves_its_kind_and_note_only_and_removing_it_deletes_that_row(
+    world: World, session: Session
+) -> None:
+    order = world.stored(1)
+    mark, kept = _mark(order.id, note="deep"), _mark(order.id)
+    world.orders.add_damage_mark(mark)
+    world.orders.add_damage_mark(kept)
+    session.commit()
+
+    moved = replace(
+        mark,
+        view=DamageView.TOP,
+        x=0.9,
+        y=0.9,
+        damage_type=DamageType.SCRATCH,
+        note=None,
+        created_at=RECEIVED + timedelta(days=1),
+    )
+    world.orders.update_damage_mark(moved)
+    session.commit()
+
+    updated = replace(mark, damage_type=DamageType.SCRATCH, note=None)
+    assert world.orders.get_damage_mark(order.id, mark.id) == updated
+    assert world.orders.get_damage_mark(order.id, kept.id) == kept
+
+    world.orders.remove_damage_mark(mark.id)
+    session.commit()
+
+    assert world.orders.damage_marks(order.id) == [kept]
+    assert count(session, OrderDamageMarkModel) == 1
+
+
+def test_the_database_refuses_damage_marks_that_break_its_rules(world: World, session: Session) -> None:
+    order = world.stored(1)
+    broken: list[tuple[dict[str, object], str]] = [
+        ({"view": "bottom"}, "ck_order_damage_marks_view"),
+        ({"damage_type": "rust"}, "ck_order_damage_marks_damage_type"),
+        ({"x": -0.001}, "ck_order_damage_marks_x"),
+        ({"x": 1.001}, "ck_order_damage_marks_x"),
+        ({"x": float("nan")}, "ck_order_damage_marks_x"),
+        ({"y": -0.001}, "ck_order_damage_marks_y"),
+        ({"y": 1.001}, "ck_order_damage_marks_y"),
+        ({"y": float("inf")}, "ck_order_damage_marks_y"),
+        ({"order_id": uuid4()}, "fk_order_damage_marks_order_id_service_orders"),
+    ]
+
+    for fields, constraint in broken:
+        values = {"order_id": order.id, "view": "left", "x": 0.5, "y": 0.5, "damage_type": "dent"} | fields
+        session.add(OrderDamageMarkModel(**values))
+        with pytest.raises(IntegrityError, match=constraint):
+            session.flush()
+        session.rollback()
+
+    assert count(session, OrderDamageMarkModel) == 0
 
 
 def test_the_catalog_reads_only_the_active_concepts_in_order(session: Session) -> None:

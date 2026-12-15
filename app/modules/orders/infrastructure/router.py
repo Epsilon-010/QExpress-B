@@ -1,4 +1,7 @@
-"""Service orders: the reception of a vehicle and its inventory. Admin and staff use them; nothing is deleted."""
+"""Service orders: the reception of a vehicle, its inventory and its damage diagram. Admin and staff use them.
+
+Orders are never deleted; a damage mark can be removed while its order is open.
+"""
 
 from typing import Annotated
 from uuid import UUID
@@ -7,23 +10,32 @@ from fastapi import APIRouter, Depends, Query
 
 from app.modules.auth.infrastructure.dependencies import require_role
 from app.modules.orders.application.use_cases import (
+    AddDamageMark,
     CreateOrder,
     GetOrder,
     ListInventoryConcepts,
     ListOrders,
+    RemoveDamageMark,
     ReplaceInventory,
+    UpdateDamageMark,
     UpdateOrder,
 )
 from app.modules.orders.domain.order import OrderStatus
 from app.modules.orders.infrastructure.dependencies import (
+    get_add_damage_mark,
     get_create_order,
     get_get_order,
     get_list_inventory_concepts,
     get_list_orders,
+    get_remove_damage_mark,
     get_replace_inventory,
+    get_update_damage_mark,
     get_update_order,
 )
 from app.modules.orders.infrastructure.schemas import (
+    DamageMarkCreate,
+    DamageMarkOut,
+    DamageMarkUpdate,
     InventoryConceptList,
     InventoryReplace,
     OrderCreate,
@@ -105,3 +117,37 @@ def replace_inventory(
 ) -> OrderOut:
     """Store the whole inventory of the order in one call, replacing the one it had."""
     return OrderOut.from_domain(use_case(actor.id, order_id, body.to_answers()))
+
+
+@router.post("/{order_id}/damage-marks", status_code=201, responses=problem_responses(404, 409))
+def add_damage_mark(
+    order_id: UUID,
+    body: DamageMarkCreate,
+    actor: Actor,
+    use_case: Annotated[AddDamageMark, Depends(get_add_damage_mark)],
+) -> DamageMarkOut:
+    """Mark on the diagram a damage the vehicle already has. A delivered or cancelled order takes no marks."""
+    return DamageMarkOut.from_domain(use_case(actor.id, order_id, body.to_command()))
+
+
+@router.patch("/{order_id}/damage-marks/{mark_id}", responses=problem_responses(404, 409))
+def update_damage_mark(
+    order_id: UUID,
+    mark_id: UUID,
+    body: DamageMarkUpdate,
+    actor: Actor,
+    use_case: Annotated[UpdateDamageMark, Depends(get_update_damage_mark)],
+) -> DamageMarkOut:
+    """Correct the kind of damage or the note of a mark; its view and its position stay."""
+    return DamageMarkOut.from_domain(use_case(actor.id, order_id, mark_id, body.to_command()))
+
+
+@router.delete("/{order_id}/damage-marks/{mark_id}", status_code=204, responses=problem_responses(404, 409))
+def remove_damage_mark(
+    order_id: UUID,
+    mark_id: UUID,
+    actor: Actor,
+    use_case: Annotated[RemoveDamageMark, Depends(get_remove_damage_mark)],
+) -> None:
+    """Take a mark off the diagram. What it was stays in the audit trail."""
+    use_case(actor.id, order_id, mark_id)

@@ -12,6 +12,7 @@ from app.modules.audit.domain.audit import AuditEntry
 from app.modules.auth.domain.session import AccessClaims, RefreshToken
 from app.modules.customers.domain.customer import Customer, CustomerSearch
 from app.modules.customers.domain.errors import CustomerNotFoundError
+from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
 from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
@@ -279,6 +280,7 @@ class InMemoryOrders:
         self.rows: dict[UUID, ServiceOrder] = {}
         self.history: list[StatusChange] = []
         self.inventories: dict[UUID, list[InventoryItem]] = {}
+        self.marks: dict[UUID, DamageMark] = {}
         self.locked: list[UUID] = []
         self.folio_requests = 0
 
@@ -317,6 +319,26 @@ class InMemoryOrders:
 
     def replace_inventory(self, order_id: UUID, items: Sequence[InventoryItem]) -> None:
         self.inventories[order_id] = list(items)
+
+    def damage_marks(self, order_id: UUID) -> list[DamageMark]:
+        marks = [mark for mark in self.marks.values() if mark.order_id == order_id]
+        return sorted(marks, key=lambda mark: (mark.created_at, mark.id))
+
+    def count_damage_marks(self, order_id: UUID) -> int:
+        return len(self.damage_marks(order_id))
+
+    def get_damage_mark(self, order_id: UUID, mark_id: UUID) -> DamageMark | None:
+        mark = self.marks.get(mark_id)
+        return mark if mark is not None and mark.order_id == order_id else None
+
+    def add_damage_mark(self, mark: DamageMark) -> None:
+        self.marks[mark.id] = mark
+
+    def update_damage_mark(self, mark: DamageMark) -> None:
+        self.marks[mark.id] = mark
+
+    def remove_damage_mark(self, mark_id: UUID) -> None:
+        del self.marks[mark_id]
 
 
 class InMemoryInventoryCatalog:

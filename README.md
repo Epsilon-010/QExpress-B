@@ -50,7 +50,8 @@ list, create, read and update routes and no delete: a worker is deactivated with
 
 ## Service orders
 
-`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Nothing is deleted.
+`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Orders are never
+deleted; only a damage mark can be removed, and what it was stays in the audit trail.
 
 - `POST /orders` receives a vehicle: `customer_id` and `vehicle_id` are required and the vehicle has to
   belong to that customer (409 otherwise; 404 when either does not exist). The caller becomes the
@@ -71,9 +72,18 @@ list, create, read and update routes and no delete: a worker is deactivated with
   value in `note`. Unknown, retired or repeated concepts are refused with a 422.
 - `GET /orders` is paged like the catalogs and newest first; it takes `q` (folio number, part of
   the customer's name or of the plates), `status`, `customer_id` and `vehicle_id`. `GET /orders/{id}`
-  adds the customer and vehicle summaries, the advisor's name, the inventory and the timeline.
-- Every create, update and inventory replacement writes its audit entry, with the order id, in the
-  same transaction.
+  adds the customer and vehicle summaries, the advisor's name, the inventory, the damage marks
+  (`damage_marks`, oldest first) and the timeline.
+- `POST /orders/{id}/damage-marks` takes `{"view", "x", "y", "damage_type", "note"}` and marks a
+  damage the vehicle already has on one of the five views of the car (`left`, `right`, `top`,
+  `front`, `rear`). `x` and `y` are the position on that view, from 0 to 1, so the mark can be drawn
+  at any size. `damage_type` is one of `dent`, `scratch`, `crack`, `missing`, `other`; the note is
+  optional (200 characters). An order holds at most 200 marks (409 beyond that).
+- `PATCH /orders/{id}/damage-marks/{mark_id}` changes `damage_type` and `note` (an empty string
+  clears the note); the view and the position are not editable. `DELETE` on the same path removes
+  the mark (204). A mark of another order answers 404, and a delivered or cancelled order 409.
+- Every create, update, inventory replacement and change to a damage mark writes its audit entry,
+  with the order id, in the same transaction.
 
 ## Commands
 

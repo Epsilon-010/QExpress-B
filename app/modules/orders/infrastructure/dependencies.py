@@ -9,12 +9,15 @@ from app.modules.audit.infrastructure.composition import build_audit_trail
 from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
 from app.modules.orders.application.use_cases import (
+    AddDamageMark,
     CreateOrder,
     GetOrder,
     ListInventoryConcepts,
     ListOrders,
     OrderDetails,
+    RemoveDamageMark,
     ReplaceInventory,
+    UpdateDamageMark,
     UpdateOrder,
 )
 from app.modules.orders.infrastructure.repository import SqlAlchemyInventoryCatalog, SqlAlchemyOrderRepository
@@ -85,4 +88,20 @@ def get_replace_inventory(session: SessionDep) -> ReplaceInventory:
         SqlAlchemyInventoryCatalog(session),
         _details(session),
         build_audit_trail(session),
+    )
+
+
+def get_add_damage_mark(session: SessionDep) -> AddDamageMark:
+    return AddDamageMark(SqlAlchemyUnitOfWork(session), SqlAlchemyOrderRepository(session), build_audit_trail(session))
+
+
+def get_update_damage_mark(session: SessionDep) -> UpdateDamageMark:
+    return UpdateDamageMark(
+        SqlAlchemyUnitOfWork(session), SqlAlchemyOrderRepository(session), build_audit_trail(session)
+    )
+
+
+def get_remove_damage_mark(session: SessionDep) -> RemoveDamageMark:
+    return RemoveDamageMark(
+        SqlAlchemyUnitOfWork(session), SqlAlchemyOrderRepository(session), build_audit_trail(session)
     )
