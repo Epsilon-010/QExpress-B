@@ -1,5 +1,6 @@
 """Use cases of the vehicles catalog. Admin and staff reach all of them."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
@@ -151,3 +152,21 @@ class UpdateVehicle:
                 )
                 self._uow.commit()
         return updated
+
+
+class VehicleLookup:
+    """Read access other modules use to refer to a vehicle (the orders module, for the vehicle received)."""
+
+    def __init__(self, vehicles: VehicleRepository) -> None:
+        self._vehicles = vehicles
+
+    def find(self, vehicle_id: UUID) -> Vehicle | None:
+        return self._vehicles.get(vehicle_id)
+
+    def find_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]:
+        return self._vehicles.get_many(vehicle_ids)
+
+    def ids_with_plates(self, text: str) -> list[UUID]:
+        """The vehicles whose plates contain the text, typed with or without spaces and dashes."""
+        search = VehicleSearch.parse(text)
+        return self._vehicles.ids_with_plates(search.code) if search and search.code else []

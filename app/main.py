@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.modules.auth.infrastructure import router as auth
 from app.modules.customers.infrastructure import router as customers
+from app.modules.orders.infrastructure import router as orders
 from app.modules.users.infrastructure import router as users
 from app.modules.vehicles.infrastructure import router as vehicles
 from app.modules.workers.infrastructure import router as workers
@@ -37,6 +38,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(workers.router)
     api.include_router(customers.router)
     api.include_router(vehicles.router)
+    api.include_router(orders.concepts_router)
+    api.include_router(orders.router)
     app.include_router(api)
     return app
 

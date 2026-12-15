@@ -1,0 +1,218 @@
+"""The service order: the reception of a vehicle, as the paper form records it."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Self
+from uuid import UUID
+
+from app.modules.orders.domain.errors import (
+    InvalidColorTagError,
+    InvalidFuelLevelError,
+    InvalidNotesError,
+    InvalidOdometerError,
+    InvalidPromisedDateError,
+    InvalidReceptionDateError,
+    InvalidTowerError,
+    OrderClosedError,
+    PromisedBeforeReceptionError,
+)
+from app.shared.domain.errors import InvalidValueError
+from app.shared.domain.text import optional_text
+
+# Seven digits cover any real odometer and fit the database's integer.
+MAX_ODOMETER_KM = 9_999_999
+MAX_TOWER_LENGTH = 20
+MAX_COLOR_TAG_LENGTH = 20
+MAX_NOTES_LENGTH = 2000
+# The folio is a 32-bit integer in the database.
+MAX_FOLIO_NUMBER = 2**31 - 1
+
+AUDIT_ENTITY = "service_order"
+
+
+class OrderStatus(StrEnum):
+    RECEIVED = "received"
+    DIAGNOSING = "diagnosing"
+    AWAITING_APPROVAL = "awaiting_approval"
+    IN_PROGRESS = "in_progress"
+    FINISHED = "finished"
+    NOTIFIED = "notified"
+    DELIVERED = "delivered"
+    CANCELLED = "cancelled"
+
+
+CLOSED_STATUSES = frozenset({OrderStatus.DELIVERED, OrderStatus.CANCELLED})
+
+
+class FuelLevel(StrEnum):
+    """The four marks of the fuel gauge on the paper form, stored as they are printed."""
+
+    QUARTER = "1/4"
+    HALF = "1/2"
+    THREE_QUARTERS = "3/4"
+    FULL = "1/1"
+
+
+def _in_utc(moment: datetime, error: type[InvalidValueError]) -> datetime:
+    """The same moment in UTC; a date without time zone, or one UTC cannot express, raises `error`."""
+    if moment.utcoffset() is None:
+        raise error
+    try:
+        return moment.astimezone(UTC)
+    except OverflowError:
+        raise error from None
+
+
+def normalize_received_at(moment: datetime) -> datetime:
+    return _in_utc(moment, InvalidReceptionDateError)
+
+
+def normalize_promised_at(moment: datetime, received_at: datetime) -> datetime:
+    promised = _in_utc(moment, InvalidPromisedDateError)
+    if promised < received_at:
+        raise PromisedBeforeReceptionError
+    return promised
+
+
+def normalize_odometer(km: int) -> int:
+    if not 0 <= km <= MAX_ODOMETER_KM:
+        raise InvalidOdometerError
+    return km
+
+
+def normalize_fuel_level(raw: str) -> FuelLevel | None:
+    """Blank means the gauge was not written down."""
+    level = raw.strip()
+    if not level:
+        return None
+    try:
+        return FuelLevel(level)
+    except ValueError:
+        raise InvalidFuelLevelError from None
+
+
+def normalize_tower(raw: str) -> str | None:
+    return optional_text(raw, MAX_TOWER_LENGTH, InvalidTowerError)
+
+
+def normalize_color_tag(raw: str) -> str | None:
+    return optional_text(raw, MAX_COLOR_TAG_LENGTH, InvalidColorTagError)
+
+
+def normalize_notes(raw: str) -> str | None:
+    return optional_text(raw, MAX_NOTES_LENGTH, InvalidNotesError)
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.isoformat()
+
+
+@dataclass(frozen=True)
+class ServiceOrder:
+    """The payment method and the tracking link are columns of the same row that later slices fill."""
+
+    id: UUID
+    folio_number: int
+    customer_id: UUID
+    vehicle_id: UUID
+    advisor_id: UUID
+    status: OrderStatus
+    received_at: datetime
+    promised_at: datetime | None
+    delivered_at: datetime | None
+    odometer_km: int | None
+    fuel_level: FuelLevel | None
+    tower: str | None
+    color_tag: str | None
+    notify_phone: str | None
+    notes: str | None
+    created_at: datetime
+
+    def ensure_editable(self) -> None:
+        if self.status in CLOSED_STATUSES:
+            raise OrderClosedError
+
+    def audit_snapshot(self) -> dict[str, object]:
+        """Fields the audit trail compares."""
+        return {
+            "folio_number": self.folio_number,
+            "customer_id": str(self.customer_id),
+            "vehicle_id": str(self.vehicle_id),
+            "advisor_id": str(self.advisor_id),
+            "status": self.status.value,
+            "received_at": _iso(self.received_at),
+            "promised_at": _iso(self.promised_at),
+            "delivered_at": _iso(self.delivered_at),
+            "odometer_km": self.odometer_km,
+            "fuel_level": None if self.fuel_level is None else self.fuel_level.value,
+            "tower": self.tower,
+            "color_tag": self.color_tag,
+            "notify_phone": self.notify_phone,
+            "notes": self.notes,
+        }
+
+
+@dataclass(frozen=True)
+class StatusChange:
+    """One step of the timeline of an order. The first one has no previous status."""
+
+    id: UUID
+    order_id: UUID
+    from_status: OrderStatus | None
+    to_status: OrderStatus
+    changed_by: UUID
+    changed_at: datetime
+    note: str | None
+
+
+@dataclass(frozen=True)
+class OrderSearch:
+    """What the search box of the listing holds: free text that may also be a folio number."""
+
+    text: str
+    folio_number: int | None
+
+    @classmethod
+    def parse(cls, raw: str | None) -> Self | None:
+        """Blank text is no search at all."""
+        text = (raw or "").strip()
+        if not text:
+            return None
+        is_number = text.isascii() and text.isdigit()
+        folio = int(text) if is_number and 0 < int(text) <= MAX_FOLIO_NUMBER else None
+        return cls(text=text, folio_number=folio)
+
+
+@dataclass(frozen=True)
+class OrderMatch:
+    """A search already resolved: the order has that folio, or one of those customers or vehicles."""
+
+    folio_number: int | None
+    customer_ids: frozenset[UUID]
+    vehicle_ids: frozenset[UUID]
+
+    def matches(self, order: ServiceOrder) -> bool:
+        return (
+            (self.folio_number is not None and order.folio_number == self.folio_number)
+            or order.customer_id in self.customer_ids
+            or order.vehicle_id in self.vehicle_ids
+        )
+
+
+@dataclass(frozen=True)
+class OrderQuery:
+    """Filters of a listing; an order has to pass every one that is set."""
+
+    status: OrderStatus | None = None
+    customer_id: UUID | None = None
+    vehicle_id: UUID | None = None
+    match: OrderMatch | None = None
+
+    def accepts(self, order: ServiceOrder) -> bool:
+        return (
+            (self.status is None or order.status is self.status)
+            and (self.customer_id is None or order.customer_id == self.customer_id)
+            and (self.vehicle_id is None or order.vehicle_id == self.vehicle_id)
+            and (self.match is None or self.match.matches(order))
+        )

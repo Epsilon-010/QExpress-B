@@ -1,5 +1,6 @@
 """Use cases of the customers catalog. Admin and staff reach all of them."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
@@ -128,7 +129,7 @@ class UpdateCustomer:
 
 
 class CustomerLookup:
-    """Read access other modules use to refer to a customer (the vehicles module, for the owner)."""
+    """Read access other modules use to refer to a customer (vehicles for the owner, orders for the consumer)."""
 
     def __init__(self, customers: CustomerRepository) -> None:
         self._customers = customers
@@ -136,3 +137,11 @@ class CustomerLookup:
     def ensure_exists(self, customer_id: UUID) -> None:
         if self._customers.get(customer_id) is None:
             raise CustomerNotFoundError
+
+    def find_many(self, customer_ids: Collection[UUID]) -> list[Customer]:
+        return self._customers.get_many(customer_ids)
+
+    def ids_named(self, text: str) -> list[UUID]:
+        """The customers whose name contains the text; blank text names nobody."""
+        name = text.strip()
+        return self._customers.ids_named(name) if name else []

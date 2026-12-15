@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Protocol
 from uuid import UUID
 
@@ -15,6 +16,12 @@ class CustomerRepository(Protocol):
 
     def get_for_update(self, customer_id: UUID) -> Customer | None:
         """Read the customer and lock its row until the transaction ends."""
+
+    def get_many(self, customer_ids: Collection[UUID]) -> list[Customer]:
+        """The customers that exist among those ids, in no particular order."""
+
+    def ids_named(self, text: str) -> list[UUID]:
+        """The customers whose name contains the text, ignoring case."""
 
     def search(self, criteria: CustomerSearch | None, limit: int, offset: int) -> Page[Customer]:
         """One page of the matching customers ordered by name; `total` counts every match."""

@@ -1,0 +1,88 @@
+"""Builds the orders use cases on the request session."""
+
+from typing import Annotated
+
+from fastapi import Depends
+from sqlalchemy.orm import Session
+
+from app.modules.audit.infrastructure.composition import build_audit_trail
+from app.modules.customers.application.use_cases import CustomerLookup
+from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
+from app.modules.orders.application.use_cases import (
+    CreateOrder,
+    GetOrder,
+    ListInventoryConcepts,
+    ListOrders,
+    OrderDetails,
+    ReplaceInventory,
+    UpdateOrder,
+)
+from app.modules.orders.infrastructure.repository import SqlAlchemyInventoryCatalog, SqlAlchemyOrderRepository
+from app.modules.users.application.use_cases import UserLookup
+from app.modules.users.infrastructure.repository import SqlAlchemyUserRepository
+from app.modules.vehicles.application.use_cases import VehicleLookup
+from app.modules.vehicles.infrastructure.repository import SqlAlchemyVehicleRepository
+from app.shared.infrastructure.database import get_session
+from app.shared.infrastructure.unit_of_work import SqlAlchemyUnitOfWork
+
+SessionDep = Annotated[Session, Depends(get_session)]
+
+
+# Customers, vehicles and users are reached through their own modules, never by reading their tables from here.
+def _customers(session: Session) -> CustomerLookup:
+    return CustomerLookup(SqlAlchemyCustomerRepository(session))
+
+
+def _vehicles(session: Session) -> VehicleLookup:
+    return VehicleLookup(SqlAlchemyVehicleRepository(session))
+
+
+def _details(session: Session) -> OrderDetails:
+    return OrderDetails(
+        SqlAlchemyOrderRepository(session),
+        _customers(session),
+        _vehicles(session),
+        UserLookup(SqlAlchemyUserRepository(session)),
+    )
+
+
+def get_list_inventory_concepts(session: SessionDep) -> ListInventoryConcepts:
+    return ListInventoryConcepts(SqlAlchemyInventoryCatalog(session))
+
+
+def get_list_orders(session: SessionDep) -> ListOrders:
+    return ListOrders(SqlAlchemyOrderRepository(session), _customers(session), _vehicles(session))
+
+
+def get_get_order(session: SessionDep) -> GetOrder:
+    return GetOrder(SqlAlchemyOrderRepository(session), _details(session))
+
+
+def get_create_order(session: SessionDep) -> CreateOrder:
+    return CreateOrder(
+        SqlAlchemyUnitOfWork(session),
+        SqlAlchemyOrderRepository(session),
+        _customers(session),
+        _vehicles(session),
+        _details(session),
+        build_audit_trail(session),
+    )
+
+
+def get_update_order(session: SessionDep) -> UpdateOrder:
+    return UpdateOrder(
+        SqlAlchemyUnitOfWork(session),
+        SqlAlchemyOrderRepository(session),
+        _details(session),
+        build_audit_trail(session),
+    )
+
+
+def get_replace_inventory(session: SessionDep) -> ReplaceInventory:
+    return ReplaceInventory(
+        SqlAlchemyUnitOfWork(session),
+        SqlAlchemyOrderRepository(session),
+        SqlAlchemyInventoryCatalog(session),
+        _details(session),
+        build_audit_trail(session),
+    )

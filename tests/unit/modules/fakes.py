@@ -1,6 +1,6 @@
 """In-memory doubles for the ports, shared by the unit tests."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
@@ -12,6 +12,9 @@ from app.modules.audit.domain.audit import AuditEntry
 from app.modules.auth.domain.session import AccessClaims, RefreshToken
 from app.modules.customers.domain.customer import Customer, CustomerSearch
 from app.modules.customers.domain.errors import CustomerNotFoundError
+from app.modules.orders.domain.errors import FolioAlreadyTakenError
+from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
+from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
 from app.modules.users.domain.errors import EmailAlreadyInUseError
 from app.modules.users.domain.user import Role, User
 from app.modules.vehicles.domain.errors import VinAlreadyRegisteredError
@@ -214,6 +217,12 @@ class InMemoryCustomers:
         found.sort(key=lambda customer: customer.name.lower())
         return Page(items=found[offset : offset + limit], total=len(found))
 
+    def get_many(self, customer_ids: Collection[UUID]) -> list[Customer]:
+        return [customer for customer in self.rows.values() if customer.id in customer_ids]
+
+    def ids_named(self, text: str) -> list[UUID]:
+        return [customer.id for customer in self.rows.values() if text.lower() in customer.name.lower()]
+
     def ensure_exists(self, customer_id: UUID) -> None:
         """Stands in for the customers module when the vehicles use cases ask about a customer."""
         if customer_id not in self.rows:
@@ -246,6 +255,12 @@ class InMemoryVehicles:
         self.locked.append(vehicle_id)
         return self.rows.get(vehicle_id)
 
+    def get_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]:
+        return [vehicle for vehicle in self.rows.values() if vehicle.id in vehicle_ids]
+
+    def ids_with_plates(self, code: str) -> list[UUID]:
+        return [vehicle.id for vehicle in self.rows.values() if code in (vehicle.plates or "")]
+
     def search(
         self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
     ) -> Page[Vehicle]:
@@ -257,3 +272,56 @@ class InMemoryVehicles:
         ]
         found.sort(key=lambda vehicle: (vehicle.brand.lower(), vehicle.model.lower()))
         return Page(items=found[offset : offset + limit], total=len(found))
+
+
+class InMemoryOrders:
+    def __init__(self) -> None:
+        self.rows: dict[UUID, ServiceOrder] = {}
+        self.history: list[StatusChange] = []
+        self.inventories: dict[UUID, list[InventoryItem]] = {}
+        self.locked: list[UUID] = []
+        self.folio_requests = 0
+
+    def next_folio_number(self) -> int:
+        self.folio_requests += 1
+        return max((order.folio_number for order in self.rows.values()), default=0) + 1
+
+    def add(self, order: ServiceOrder) -> None:
+        if any(other.folio_number == order.folio_number for other in self.rows.values()):
+            raise FolioAlreadyTakenError
+        self.rows[order.id] = order
+
+    def update(self, order: ServiceOrder) -> None:
+        self.rows[order.id] = order
+
+    def get(self, order_id: UUID) -> ServiceOrder | None:
+        return self.rows.get(order_id)
+
+    def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
+        self.locked.append(order_id)
+        return self.rows.get(order_id)
+
+    def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
+        found = [order for order in self.rows.values() if query.accepts(order)]
+        found.sort(key=lambda order: (order.received_at, order.folio_number), reverse=True)
+        return Page(items=found[offset : offset + limit], total=len(found))
+
+    def add_status_change(self, change: StatusChange) -> None:
+        self.history.append(change)
+
+    def status_history(self, order_id: UUID) -> list[StatusChange]:
+        return [change for change in self.history if change.order_id == order_id]
+
+    def inventory(self, order_id: UUID) -> list[InventoryItem]:
+        return list(self.inventories.get(order_id, []))
+
+    def replace_inventory(self, order_id: UUID, items: Sequence[InventoryItem]) -> None:
+        self.inventories[order_id] = list(items)
+
+
+class InMemoryInventoryCatalog:
+    def __init__(self, concepts: Iterable[InventoryConcept] = ()) -> None:
+        self.concepts = list(concepts)
+
+    def list_active(self) -> list[InventoryConcept]:
+        return [concept for concept in self.concepts if concept.is_active]

@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import UTC
 from uuid import UUID
 
@@ -71,6 +72,19 @@ class SqlAlchemyCustomerRepository:
     def get_for_update(self, customer_id: UUID) -> Customer | None:
         model = self._one(select(CustomerModel).where(CustomerModel.id == customer_id).with_for_update())
         return _to_domain(model) if model else None
+
+    def get_many(self, customer_ids: Collection[UUID]) -> list[Customer]:
+        if not customer_ids:
+            return []
+        statement = select(CustomerModel).where(CustomerModel.id.in_(customer_ids))
+        return [
+            _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
+        ]
+
+    def ids_named(self, text: str) -> list[UUID]:
+        return list(
+            self._session.scalars(select(CustomerModel.id).where(CustomerModel.name.icontains(text, autoescape=True)))
+        )
 
     def search(self, criteria: CustomerSearch | None, limit: int, offset: int) -> Page[Customer]:
         conditions = [] if criteria is None else [_matches(criteria)]

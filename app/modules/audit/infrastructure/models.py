@@ -25,6 +25,6 @@ class AuditLogModel(UUIDPrimaryKey, CreatedAt, Base):
     action: Mapped[str] = mapped_column(String(20))
     entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[UUID] = mapped_column(Uuid)
-    # Orders arrive in a later slice; the foreign key is added with that table.
-    order_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
+    # The order the change belongs to, when it belongs to one. Orders are never deleted.
+    order_id: Mapped[UUID | None] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
     changes: Mapped[dict[str, Any]] = mapped_column(JSONB)

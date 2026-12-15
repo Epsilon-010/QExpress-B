@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Protocol
 from uuid import UUID
 
@@ -16,6 +17,12 @@ class VehicleRepository(Protocol):
 
     def get_for_update(self, vehicle_id: UUID) -> Vehicle | None:
         """Read the vehicle and lock its row until the transaction ends."""
+
+    def get_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]:
+        """The vehicles that exist among those ids, in no particular order."""
+
+    def ids_with_plates(self, code: str) -> list[UUID]:
+        """The vehicles whose plates contain the code, written the way plates are stored."""
 
     def search(
         self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
