@@ -12,6 +12,7 @@ from app.modules.orders.domain.errors import (
     InvalidPaymentDateError,
     PaymentAlreadyCancelledError,
     PaymentInFutureError,
+    PaymentLongBeforeReceptionError,
     TooManyPaymentsError,
 )
 from app.modules.orders.domain.payment import (
@@ -54,15 +55,23 @@ def test_a_payment_is_a_whole_number_of_cents_from_one_to_the_limit() -> None:
 
 
 def test_a_payment_is_dated_in_utc_and_never_in_the_future() -> None:
-    local = (PAID - timedelta(days=400)).astimezone(timezone(timedelta(hours=-6)))
+    local = (PAID - timedelta(days=20)).astimezone(timezone(timedelta(hours=-6)))
 
-    assert normalize_paid_at(local, PAID) == PAID - timedelta(days=400)
-    assert normalize_paid_at(local, PAID).tzinfo is UTC
-    assert normalize_paid_at(PAID, PAID) == PAID
+    assert normalize_paid_at(local, PAID, PAID) == PAID - timedelta(days=20)
+    assert normalize_paid_at(local, PAID, PAID).tzinfo is UTC
+    assert normalize_paid_at(PAID, PAID, PAID) == PAID
     with pytest.raises(PaymentInFutureError, match="The payment date cannot be in the future"):
-        normalize_paid_at(PAID + timedelta(microseconds=1), PAID)
+        normalize_paid_at(PAID + timedelta(microseconds=1), PAID, PAID)
     with pytest.raises(InvalidPaymentDateError, match="Invalid payment date"):
-        normalize_paid_at(datetime(2026, 12, 15, 9, 0), PAID)  # noqa: DTZ001 - the case under test
+        normalize_paid_at(datetime(2026, 12, 15, 9, 0), PAID, PAID)  # noqa: DTZ001 - the case under test
+
+
+def test_a_payment_comes_at_most_thirty_days_before_the_vehicle() -> None:
+    limit = PAID - timedelta(days=30)
+
+    assert normalize_paid_at(limit, PAID, PAID) == limit
+    with pytest.raises(PaymentLongBeforeReceptionError, match="cannot be more than 30 days before the reception"):
+        normalize_paid_at(limit - timedelta(microseconds=1), PAID, PAID)
 
 
 def test_an_order_holds_a_limited_number_of_payments() -> None:

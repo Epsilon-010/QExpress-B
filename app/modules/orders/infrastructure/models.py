@@ -223,5 +223,7 @@ class PaymentModel(UUIDPrimaryKey, CreatedAt, Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     received_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    # How the browser names the request. This unique constraint is what guarantees one payment per request.
+    request_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(String(MAX_CANCEL_REASON_LENGTH))

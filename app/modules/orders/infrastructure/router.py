@@ -261,7 +261,7 @@ def add_payment(
     actor: Actor,
     use_case: Annotated[AddPayment, Depends(get_add_payment)],
 ) -> OrderOut:
-    """Receive money for the order. The caller is who received it."""
+    """Receive money for the order. The caller is who received it. A repeated `request_id` charges once."""
     return OrderOut.from_domain(use_case(actor.id, order_id, body.to_command()))
 
 

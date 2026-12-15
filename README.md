@@ -165,18 +165,25 @@ wait for each other. An unknown order answers 404.
   `delivered_at`, to the cancellation or, for a vehicle still in the workshop, to now. Without a
   notice it is `null`, 0 and 0. It is computed on every read from constants in
   `app/modules/orders/domain/notification.py` and never stored.
-- `POST /orders/{id}/payments` takes `{"method", "amount_cents", "paid_at"}` (201). `method` is
+- `POST /orders/{id}/payments` takes `{"method", "amount_cents", "paid_at", "request_id"}` (201). `method` is
   `cash`, `card`, `transfer` or `other`; `amount_cents` is money in whole cents, from 1 to
-  9,999,999,999; `paid_at` is now when missing and cannot be in the future (409). Any order that is
-  not cancelled takes payments, delivered ones included (409 for a cancelled one). An order holds at
-  most 100 payments, cancelled ones included (409 beyond that). The caller is `received_by`.
+  9,999,999,999; `paid_at` is now when missing and cannot be in the future nor more than 30 days
+  before `received_at` (409). Any order that is not cancelled takes payments, delivered ones included
+  (409 for a cancelled one). From `finished` on, the amount cannot be more than `balance.due_cents`
+  (409); before that it is an advance of any amount. An order holds at most 100 payments, cancelled
+  ones included (409 beyond that). The caller is `received_by`.
+- `request_id` is an optional UUID the browser makes up for each payment, so that a double click or a
+  retry charges once: the same id with the same data answers like the first time, even if by then
+  the order is paid or cancelled, and with other data or on another order it answers 409. The unique
+  constraint is what guarantees it.
 - `POST /orders/{id}/payments/{payment_id}/cancel` takes `{"reason"}` (300 characters) and cancels
   a payment in any status of its order: it stays listed with `cancelled_at` and `cancel_reason` and
   no longer counts. A payment of another order answers 404 and one already cancelled 409. There is
   no route to delete a payment.
 - `balance` is `{"work_cents", "storage_cents", "charged_cents", "paid_cents", "due_cents"}`:
   `work_cents` is `totals.total_cents`, `charged_cents` adds the storage, `paid_cents` adds the
-  payments that are not cancelled and `due_cents` is what is left (negative when overpaid).
+  payments that are not cancelled and `due_cents` is what is left (negative when overpaid). A
+  cancelled order charges no work and no storage, so its `due_cents` is what has to be given back.
   Delivering an order does not need a balance of zero.
 - `POST /orders/{id}/tracking-link` gives the order a new private link for the customer (201) and
   answers with the whole order; the link it had stops working. `tracking_link` is

@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
-from app.modules.orders.domain.errors import FolioAlreadyTakenError
+from app.modules.orders.domain.errors import FolioAlreadyTakenError, PaymentRequestReusedError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
 from app.modules.orders.domain.notification import NotificationChannel, OrderNotification
 from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
@@ -28,6 +28,7 @@ from app.shared.domain.pagination import Page
 
 _FOLIO_CONSTRAINT = "uq_service_orders_folio_number"
 _FOLIO_LOCK = "service_orders:folio"
+_PAYMENT_REQUEST_CONSTRAINT = "uq_payments_request_id"
 
 # Sections left to right and concepts top to bottom, as on the paper form.
 _CATALOG_ORDER = (
@@ -138,6 +139,7 @@ def _to_payment(model: PaymentModel) -> Payment:
         cancelled_at=model.cancelled_at.astimezone(UTC) if model.cancelled_at else None,
         cancel_reason=model.cancel_reason,
         created_at=model.created_at.astimezone(UTC),
+        request_id=model.request_id,
     )
 
 
@@ -488,6 +490,11 @@ class SqlAlchemyOrderRepository:
         model = self._payment_row(payment_id)
         return _to_payment(model) if model is not None and model.order_id == order_id else None
 
+    def find_payment_by_request(self, request_id: UUID) -> Payment | None:
+        statement = select(PaymentModel).where(PaymentModel.request_id == request_id)
+        model = self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+        return _to_payment(model) if model else None
+
     def add_payment(self, payment: Payment) -> None:
         self._session.add(
             PaymentModel(
@@ -500,9 +507,16 @@ class SqlAlchemyOrderRepository:
                 cancelled_at=payment.cancelled_at,
                 cancel_reason=payment.cancel_reason,
                 created_at=payment.created_at,
+                request_id=payment.request_id,
             )
         )
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as error:
+            # The same request on two orders at once: their locks are different, so only the index sees it.
+            if _violated_constraint(error) == _PAYMENT_REQUEST_CONSTRAINT:
+                raise PaymentRequestReusedError from error
+            raise
 
     def update_payment(self, payment: Payment) -> None:
         model = self._payment_row(payment.id)

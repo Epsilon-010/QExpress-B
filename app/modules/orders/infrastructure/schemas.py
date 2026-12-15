@@ -213,16 +213,25 @@ class NotificationCancel(Input):
 class PaymentCreate(Input):
     """Money received for the order, in whole cents. A cancelled order takes no payments (409).
 
-    `paid_at` is now when missing and cannot be in the future (409). An order holds a limited
-    number of payments, cancelled ones included (409 beyond it).
+    Once the order is `finished`, `notified` or `delivered` the amount cannot be more than
+    `balance.due_cents` (409); before that it is an advance of any amount. `paid_at` is now when
+    missing; it cannot be in the future nor more than 30 days before the reception (409). An order
+    holds a limited number of payments, cancelled ones included (409 beyond it).
+
+    `request_id` is an id the caller makes up for this payment. Sending the same request again
+    answers like the first time and takes no second payment; the same id with other data, or on
+    another order, is a 409.
     """
 
     method: PaymentMethod
     amount_cents: AmountCents
     paid_at: Moment | None = None
+    request_id: UUID | None = None
 
     def to_command(self) -> AddPaymentCommand:
-        return AddPaymentCommand(method=self.method, amount_cents=self.amount_cents, paid_at=self.paid_at)
+        return AddPaymentCommand(
+            method=self.method, amount_cents=self.amount_cents, paid_at=self.paid_at, request_id=self.request_id
+        )
 
 
 class PaymentCancel(Input):
@@ -263,7 +272,7 @@ class StorageOut(BaseModel):
 
     `free_until` is three days after the first notice that is not cancelled (null without one). Each day that
     starts after it is charged, up to the delivery, the cancellation or, for a vehicle still in
-    the workshop, now.
+    the workshop, now. A cancelled order shows its storage and is not charged for it: see `balance`.
     """
 
     free_until: datetime | None
@@ -307,7 +316,7 @@ class BalanceOut(BaseModel):
 
     `work_cents` is the total of the work, `charged_cents` adds the storage to it, `paid_cents`
     adds the payments that are not cancelled and `due_cents` is what is left: negative when the
-    customer paid more.
+    customer paid more. A cancelled order charges no work and no storage, so what was paid is owed back.
     """
 
     work_cents: int

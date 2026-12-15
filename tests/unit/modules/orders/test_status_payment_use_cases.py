@@ -32,9 +32,11 @@ from app.modules.orders.domain.errors import (
     OrderCancelledError,
     OrderNotFoundError,
     OrderStatusChangeNotAllowedError,
+    PaymentAboveDebtError,
     PaymentAlreadyCancelledError,
     PaymentInFutureError,
     PaymentNotFoundError,
+    PaymentRequestReusedError,
     TooManyNotificationsError,
     TooManyPaymentsError,
 )
@@ -74,6 +76,24 @@ def _notify(world: World, order_id: UUID, actor_id: UUID | None = None, **fields
         audit_trail(world.log, world.clock),
         world.clock,
     )(actor_id or world.advisor.id, order_id, command)
+
+
+def _work(world: World, order_id: UUID, cents: int, kind: WorkKind = WorkKind.LABOR, *, dropped: bool = False) -> None:
+    """A work item that is over: done, or cancelled when it was dropped."""
+    item = WorkItem(
+        id=uuid4(),
+        order_id=order_id,
+        kind=kind,
+        description="Brakes",
+        quantity=1,
+        unit_price_cents=cents,
+        status=WorkStatus.CANCELLED if dropped else WorkStatus.DONE,
+        worker_id=None,
+        position=world.orders.count_work_items(order_id) + 1,
+        cancel_reason="No longer wanted" if dropped else None,
+        created_at=world.clock.now,
+    )
+    world.orders.add_work_item(item)
 
 
 def _pay(world: World, order_id: UUID, amount_cents: int = 50_000, **fields: object) -> OrderDetail:
@@ -528,6 +548,7 @@ def test_a_payment_is_stored_with_who_received_it_and_its_audit_entry_in_one_com
 def test_payments_are_taken_in_any_status_but_cancelled(status: OrderStatus) -> None:
     world = World()
     order = _in_status(world, status)
+    _work(world, order.id, 50_000)
     cancelled = _in_status(world, CANCELLED)
 
     detail = _pay(world, order.id)
@@ -627,34 +648,50 @@ def test_a_payment_is_cancelled_once_and_only_in_its_own_order() -> None:
 def test_the_balance_adds_work_and_storage_and_takes_off_the_payments_that_stand() -> None:
     world = World()
     order = _in_status(world, FINISHED)
-    for position, (kind, price, status) in enumerate(
-        [(WorkKind.LABOR, 45_000, WorkStatus.DONE), (WorkKind.PART, 70_000, WorkStatus.CANCELLED)], start=1
-    ):
-        item = WorkItem(
-            id=uuid4(),
-            order_id=order.id,
-            kind=kind,
-            description="Brakes",
-            quantity=1,
-            unit_price_cents=price,
-            status=status,
-            worker_id=None,
-            position=position,
-            cancel_reason="No longer wanted" if status is WorkStatus.CANCELLED else None,
-            created_at=world.clock.now,
-        )
-        world.orders.add_work_item(item)
+    _work(world, order.id, 45_000)
+    _work(world, order.id, 70_000, WorkKind.PART, dropped=True)
     _notify(world, order.id)
     world.clock.advance(4 * DAY + timedelta(hours=1))
     _pay(world, order.id, 30_000)
-    mistaken = _pay(world, order.id, 99_000).payments[-1].payment
+    mistaken = _pay(world, order.id, 45_000).payments[-1].payment
 
     detail = _cancel(world, order.id, mistaken.id)
-    overpaid = _pay(world, order.id, 100_000)
+    with pytest.raises(PaymentAboveDebtError, match="The payment is more than what is owed"):
+        _pay(world, order.id, 45_001)
+    settled = _pay(world, order.id, 45_000)
+    cancelled = _move(world, order.id, CANCELLED, WHY)
 
     assert detail.balance == Balance(work_cents=45_000, storage_cents=30_000, paid_cents=30_000)
     assert (detail.balance.charged_cents, detail.balance.due_cents) == (75_000, 45_000)
-    assert overpaid.balance.due_cents == -55_000
+    assert settled.balance.due_cents == 0
+    # A cancelled order charges nothing: what was paid is owed back.
+    assert cancelled.balance == Balance(work_cents=0, storage_cents=0, paid_cents=75_000)
+
+
+def test_a_repeated_payment_request_is_taken_once_and_refused_with_other_data() -> None:
+    world = World()
+    order, other = world.stored(), world.stored()
+    request_id = uuid4()
+    first = _pay(world, order.id, request_id=request_id)
+    _clean(world)
+    world.clock.advance(timedelta(minutes=1))
+
+    again = _pay(world, order.id, request_id=request_id)
+    moment = first.payments[0].payment.paid_at
+    dated = _pay(world, order.id, request_id=request_id, paid_at=moment)
+
+    assert again == dated == first
+    assert first.payments[0].payment.request_id == request_id
+    for order_id, fields in (
+        (other.id, {}),
+        (order.id, {"amount_cents": 1}),
+        (order.id, {"method": PaymentMethod.CARD}),
+        (order.id, {"paid_at": moment - DAY}),
+    ):
+        with pytest.raises(PaymentRequestReusedError, match="That payment request was already used with other data"):
+            _pay(world, order_id, request_id=request_id, **fields)
+    assert world.orders.paid == {first.payments[0].payment.id: first.payments[0].payment}
+    assert _nothing_happened(world)
 
 
 def test_an_order_without_notices_or_payments_reads_with_empty_lists_and_a_balance_of_its_work() -> None:

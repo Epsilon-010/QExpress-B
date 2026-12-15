@@ -112,7 +112,11 @@ class OrderRepository(Protocol):
     def get_payment(self, order_id: UUID, payment_id: UUID) -> Payment | None:
         """The payment, only when it belongs to that order."""
 
-    def add_payment(self, payment: Payment) -> None: ...
+    def find_payment_by_request(self, request_id: UUID) -> Payment | None:
+        """The payment that request made, whatever its order."""
+
+    def add_payment(self, payment: Payment) -> None:
+        """Insert the payment. Raises `PaymentRequestReusedError` when another one has its request id."""
 
     def update_payment(self, payment: Payment) -> None:
         """Save the cancellation of an existing payment; nothing else of it changes."""

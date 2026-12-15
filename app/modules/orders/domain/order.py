@@ -166,6 +166,16 @@ class ServiceOrder:
         if self.status is OrderStatus.CANCELLED:
             raise OrderCancelledError
 
+    @property
+    def is_charged(self) -> bool:
+        """A cancelled order charges neither its work nor its storage: whatever was paid is owed back."""
+        return self.status is not OrderStatus.CANCELLED
+
+    @property
+    def has_final_price(self) -> bool:
+        """From the end of the work on, what is owed is known; before that a payment is an advance."""
+        return self.status in _READY_STATUSES or self.status is OrderStatus.DELIVERED
+
     def moved_to(self, status: OrderStatus, now: datetime) -> Self:
         """The order in its new status. Delivering it dates the delivery."""
         if not _can_move(self.status, status):

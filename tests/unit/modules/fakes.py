@@ -424,6 +424,9 @@ class InMemoryOrders:
         payment = self.paid.get(payment_id)
         return payment if payment is not None and payment.order_id == order_id else None
 
+    def find_payment_by_request(self, request_id: UUID) -> Payment | None:
+        return next((payment for payment in self.paid.values() if payment.request_id == request_id), None)
+
     def add_payment(self, payment: Payment) -> None:
         self.paid[payment.id] = payment
 

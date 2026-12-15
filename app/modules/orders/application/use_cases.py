@@ -72,6 +72,7 @@ from app.modules.orders.domain.payment import (
     Payment,
     PaymentMethod,
     ensure_room_for_another_payment,
+    ensure_within_debt,
     normalize_amount,
     normalize_paid_at,
     normalize_payment_method,
@@ -191,11 +192,12 @@ class RecordNotificationCommand:
 
 @dataclass(frozen=True)
 class AddPaymentCommand:
-    """The date is now when it is not given."""
+    """The date is now when it is not given. `request_id` makes it safe to send the same payment again."""
 
     method: PaymentMethod
     amount_cents: int
     paid_at: datetime | None = None
+    request_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -290,6 +292,25 @@ class OrderDetails:
         assert user is not None, "a user that acted on an order cannot be deleted"
         return user.name
 
+    def _storage(
+        self, order: ServiceOrder, notices: Sequence[OrderNotification], history: Sequence[StatusChange]
+    ) -> StorageCharge:
+        return storage_charge(first_notice_date(notices), storage_end(order, history, self._clock()))
+
+    @staticmethod
+    def _balance(
+        order: ServiceOrder, totals: WorkTotals, storage: StorageCharge, payments: Sequence[Payment]
+    ) -> Balance:
+        if not order.is_charged:
+            return Balance.of(0, 0, payments)
+        return Balance.of(totals.total_cents, storage.fee_cents, payments)
+
+    def balance(self, order: ServiceOrder) -> Balance:
+        """What the order costs and what was paid, as its detail shows it."""
+        storage = self._storage(order, self._orders.notifications(order.id), self._orders.status_history(order.id))
+        totals = WorkTotals.of(self._orders.work_items(order.id))
+        return self._balance(order, totals, storage, self._orders.payments(order.id))
+
     def __call__(self, order: ServiceOrder) -> OrderDetail:
         [customer] = self._customers.find_many([order.customer_id])
         [vehicle] = self._vehicles.find_many([order.vehicle_id])
@@ -305,7 +326,7 @@ class OrderDetails:
         }
         names = {user_id: self._user_name(user_id) for user_id in acted}
         totals = WorkTotals.of(work)
-        storage = storage_charge(first_notice_date(notices), storage_end(order, history, self._clock()))
+        storage = self._storage(order, notices, history)
         return OrderDetail(
             order=order,
             customer=customer,
@@ -319,7 +340,7 @@ class OrderDetails:
             notifications=[NotificationLine(notice, names[notice.notified_by]) for notice in notices],
             storage=storage,
             payments=[PaymentLine(payment, names[payment.received_by]) for payment in payments],
-            balance=Balance.of(totals.total_cents, storage.fee_cents, payments),
+            balance=self._balance(order, totals, storage, payments),
             tracking_link=given(
                 order.tracking,
                 lambda link: SharedLink.of(link, self._public_url, f"{vehicle.brand} {vehicle.model}"),
@@ -992,7 +1013,10 @@ def _payment_of(orders: OrderRepository, order_id: UUID, payment_id: UUID) -> Pa
 
 
 class AddPayment:
-    """Receives money for an order that is not cancelled, delivered ones included."""
+    """Receives money for an order that is not cancelled, delivered ones included.
+
+    Once the work is finished it takes no more than what is owed; before that, an advance of any amount.
+    """
 
     def __init__(
         self,
@@ -1008,13 +1032,26 @@ class AddPayment:
         self._audit = audit
         self._clock = clock
 
+    def _was_taken(self, order_id: UUID, command: AddPaymentCommand) -> bool:
+        """Whether that same request already made its payment. Asked under the lock of the order."""
+        taken = given(command.request_id, self._orders.find_payment_by_request)
+        if taken is None:
+            return False
+        taken.ensure_same_request(order_id, command.method, command.amount_cents, command.paid_at)
+        return True
+
     def __call__(self, actor_id: UUID, order_id: UUID, command: AddPaymentCommand) -> OrderDetail:
         amount_cents = normalize_amount(command.amount_cents)
         with self._uow:
             order = _order_for_update(self._orders, order_id)
+            # Before anything about the order: a repeated request succeeds even if paying is over by now.
+            if self._was_taken(order_id, command):
+                return self._details(order)
             order.ensure_takes_payments()
             now = self._clock()
-            paid_at = normalize_paid_at(command.paid_at or now, now)
+            paid_at = normalize_paid_at(command.paid_at or now, order.received_at, now)
+            if order.has_final_price:
+                ensure_within_debt(amount_cents, self._details.balance(order).due_cents)
             # Counted under the lock: two payments taken at the same time cannot both take the last place.
             ensure_room_for_another_payment(self._orders.count_payments(order_id))
             payment = Payment(
@@ -1027,6 +1064,7 @@ class AddPayment:
                 cancelled_at=None,
                 cancel_reason=None,
                 created_at=now,
+                request_id=command.request_id,
             )
             self._orders.add_payment(payment)
             self._audit.record(

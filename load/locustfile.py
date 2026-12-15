@@ -67,7 +67,8 @@ class Staff(HttpUser):
     @task(2)
     def take_payment(self) -> None:
         if self.order:
-            self._post(f"/orders/{self.order}/payments", {"method": "cash", "amount_cents": 100}, "add payment")
+            payment = {"method": "cash", "amount_cents": 100, "request_id": str(uuid4())}
+            self._post(f"/orders/{self.order}/payments", payment, "add payment")
 
     @task(6)
     def list_orders(self) -> None:

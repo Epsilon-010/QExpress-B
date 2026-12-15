@@ -189,6 +189,20 @@ class PaymentInFutureError(ConflictError):
     detail = "The payment date cannot be in the future"
 
 
+class PaymentLongBeforeReceptionError(ConflictError):
+    """A conflict, not an invalid value: the date is fine by itself and wrong only for that order."""
+
+    detail = "The payment date cannot be more than 30 days before the reception"
+
+
+class PaymentAboveDebtError(ConflictError):
+    detail = "The payment is more than what is owed"
+
+
+class PaymentRequestReusedError(ConflictError):
+    detail = "That payment request was already used with other data"
+
+
 class TooManyPaymentsError(ConflictError):
     detail = "This order already has the most payments allowed"
 

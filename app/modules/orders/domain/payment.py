@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Self
 from uuid import UUID
@@ -11,8 +11,11 @@ from app.modules.orders.domain.errors import (
     InvalidPaymentAmountError,
     InvalidPaymentDateError,
     InvalidPaymentMethodError,
+    PaymentAboveDebtError,
     PaymentAlreadyCancelledError,
     PaymentInFutureError,
+    PaymentLongBeforeReceptionError,
+    PaymentRequestReusedError,
     TooManyPaymentsError,
 )
 from app.modules.orders.domain.moments import in_utc, iso
@@ -22,6 +25,8 @@ from app.modules.orders.domain.work import normalize_cancel_reason, whole_number
 MAX_PAYMENTS = 100
 # 99,999,999.99: more than any order adds up to with its storage, and it needs a 64-bit column.
 MAX_PAYMENT_CENTS = 9_999_999_999
+# An advance may come before the vehicle does, not a payment of another year.
+MAX_TIME_BEFORE_RECEPTION = timedelta(days=30)
 
 PAYMENT_AUDIT_ENTITY = "payment"
 
@@ -48,11 +53,22 @@ def normalize_amount(cents: int) -> int:
     return whole_number(cents, 1, MAX_PAYMENT_CENTS, InvalidPaymentAmountError)
 
 
-def normalize_paid_at(moment: datetime, now: datetime) -> datetime:
+def ensure_paid_near_reception(paid_at: datetime, received_at: datetime) -> None:
+    if received_at - paid_at > MAX_TIME_BEFORE_RECEPTION:
+        raise PaymentLongBeforeReceptionError
+
+
+def normalize_paid_at(moment: datetime, received_at: datetime, now: datetime) -> datetime:
     paid_at = in_utc(moment, InvalidPaymentDateError)
     if paid_at > now:
         raise PaymentInFutureError
+    ensure_paid_near_reception(paid_at, received_at)
     return paid_at
+
+
+def ensure_within_debt(amount_cents: int, due_cents: int) -> None:
+    if amount_cents > due_cents:
+        raise PaymentAboveDebtError
 
 
 def ensure_room_for_another_payment(held: int) -> None:
@@ -63,7 +79,10 @@ def ensure_room_for_another_payment(held: int) -> None:
 
 @dataclass(frozen=True)
 class Payment:
-    """Money received for an order. It is never deleted: a mistake is cancelled with a reason."""
+    """Money received for an order. It is never deleted: a mistake is cancelled with a reason.
+
+    `request_id` is how the caller names its request, so that sending it twice does not charge twice.
+    """
 
     id: UUID
     order_id: UUID
@@ -74,6 +93,18 @@ class Payment:
     cancelled_at: datetime | None
     cancel_reason: str | None
     created_at: datetime
+    request_id: UUID | None = None
+
+    def ensure_same_request(
+        self, order_id: UUID, method: PaymentMethod, amount_cents: int, paid_at: datetime | None
+    ) -> None:
+        """Refuse a request that has the id of this payment and asks for something else.
+
+        A request without date was dated when the payment was written down.
+        """
+        asked = (order_id, method, amount_cents, self.created_at if paid_at is None else paid_at)
+        if asked != (self.order_id, self.method, self.amount_cents, self.paid_at):
+            raise PaymentRequestReusedError
 
     @property
     def is_cancelled(self) -> bool:
