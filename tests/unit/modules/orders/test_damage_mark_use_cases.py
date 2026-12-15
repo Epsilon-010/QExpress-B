@@ -23,6 +23,7 @@ from app.modules.orders.domain.errors import (
     TooManyDamageMarksError,
 )
 from app.modules.orders.domain.order import OrderStatus
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.shared.domain.errors import InvalidValueError
 from tests.unit.modules.fakes import audit_trail
 from tests.unit.modules.orders.test_order_use_cases import World
@@ -333,8 +334,8 @@ def test_an_order_without_marks_is_read_as_it_was_before_the_diagram_existed() -
     assert detail.damage_marks == []
     assert (detail.order, detail.customer, detail.vehicle, detail.advisor_name, detail.inventory) == (
         antenna_free,
-        world.customer,
-        world.vehicle,
+        CustomerRecord.of(world.customer),
+        VehicleRecord.of(world.vehicle),
         "Staff 1",
         [],
     )

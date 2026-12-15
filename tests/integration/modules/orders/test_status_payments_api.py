@@ -182,8 +182,9 @@ ROUTES: list[tuple[str, dict[str, object]]] = [
     ("notifications", {"channel": "call"}),
     ("payments", CASH),
     (f"payments/{uuid4()}/cancel", {"reason": "Typed twice"}),
+    (f"notifications/{uuid4()}/cancel", {"reason": "Typed twice"}),
 ]
-ROUTE_IDS = ["status", "notify", "pay", "cancel-payment"]
+ROUTE_IDS = ["status", "notify", "pay", "cancel-payment", "cancel-notice"]
 
 
 @pytest.mark.parametrize("route", ROUTES, ids=ROUTE_IDS)
@@ -223,11 +224,11 @@ def test_staff_can_move_notify_take_payments_and_cancel_them(
     order = _order(staff_client, vehicle)
     order_id = UUID(str(order["id"]))
 
-    finished = _status(staff_client, order_id, "finished")
-    notified = _notify(staff_client, order_id)
     paid = _pay(staff_client, order_id)
     payment_id = paid.json()["payments"][0]["id"]
     cancelled = _cancel(staff_client, order_id, payment_id)
+    finished = _status(staff_client, order_id, "finished")
+    notified = _notify(staff_client, order_id)
     delivered = _status(staff_client, order_id, "delivered")
 
     codes = [response.status_code for response in (finished, notified, paid, cancelled, delivered)]
@@ -239,11 +240,11 @@ def test_staff_can_move_notify_take_payments_and_cancel_them(
     assert paid.json()["payments"][0]["received_by_name"] == "Staff 1"
     assert [audit_summary(entry) for entry in audit_rows(session)] == [
         (staff.id, "create", "service_order", order_id, order_id),
+        (staff.id, "create", "payment", UUID(payment_id), order_id),
+        (staff.id, "cancel", "payment", UUID(payment_id), order_id),
         (staff.id, "status_change", "service_order", order_id, order_id),
         (staff.id, "create", "order_notification", UUID(notice_id), order_id),
         (staff.id, "status_change", "service_order", order_id, order_id),
-        (staff.id, "create", "payment", UUID(payment_id), order_id),
-        (staff.id, "cancel", "payment", UUID(payment_id), order_id),
         (staff.id, "status_change", "service_order", order_id, order_id),
     ]
 
@@ -429,6 +430,7 @@ def test_an_order_closed_through_its_status_still_refuses_every_edit_of_its_deta
     labor = {"kind": "labor", "description": "Change the brake pads", "unit_price_cents": 45_000}
     mark = _ok(admin_client.post(f"{path}/damage-marks", json=dent), 201)
     item = _ok(admin_client.post(f"{path}/work-items", json=labor), 201)
+    item = _ok(admin_client.post(f"{path}/work-items/{item['id']}/status", json={"status": "done"}))
     closed = _reach(admin_client, order["id"], status)
     snapshot = _snapshot(session)
 
@@ -441,7 +443,7 @@ def test_an_order_closed_through_its_status_still_refuses_every_edit_of_its_deta
         admin_client.delete(f"{path}/damage-marks/{mark['id']}"),
         admin_client.post(f"{path}/work-items", json=labor),
         admin_client.patch(f"{path}/work-items/{item['id']}", json={"quantity": 2}),
-        admin_client.post(f"{path}/work-items/{item['id']}/status", json={"status": "done"}),
+        admin_client.post(f"{path}/work-items/{item['id']}/status", json={"status": "in_progress"}),
     ]
 
     assert all(_refused(response, CLOSED) for response in responses)
@@ -474,6 +476,8 @@ def test_notifying_a_finished_order_stores_the_notice_moves_it_to_notified_and_a
         "notified_at": "2026-12-14T11:30:00Z",
         "notified_by": str(admin.id),
         "notified_by_name": "Admin 1",
+        "cancelled_at": None,
+        "cancel_reason": None,
     }
     assert (step["from_status"], step["to_status"], step["changed_at"], step["note"]) == (
         "finished",
@@ -512,11 +516,11 @@ def test_notifying_a_finished_order_stores_the_notice_moves_it_to_notified_and_a
 
 
 def test_a_notified_order_takes_more_notices_oldest_first_without_another_step_of_the_timeline(
-    admin_client: TestClient, vehicle: Vehicle, session: Session, clock: FixedClock
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session, clock: FixedClock
 ) -> None:
     with_phone, without_phone = (
         _order(admin_client, vehicle, notify_phone="555 000 1111"),
-        _order(admin_client, vehicle),
+        _order(admin_client, spare_vehicle),
     )
     for order in (with_phone, without_phone):
         _reach(admin_client, order["id"], "finished")
@@ -630,9 +634,9 @@ def test_an_invalid_notice_is_a_422_and_stores_nothing(
 
 
 def test_an_order_holds_at_most_fifty_notices(
-    admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session
+    admin_client: TestClient, admin: User, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    full, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    full, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     for order in (full, other):
         _reach(admin_client, order["id"], "finished")
     _fill_notices(session, full["id"], admin.id, MAX_NOTIFICATIONS - 1)
@@ -809,10 +813,18 @@ def test_an_invalid_payment_is_a_422_and_stores_nothing(
 
 
 @pytest.mark.parametrize("status", [*WORKSHOP, "notified", "delivered"])
-def test_payments_are_taken_in_every_status_but_cancelled_and_never_dated_in_the_future(
-    admin_client: TestClient, vehicle: Vehicle, session: Session, clock: FixedClock, status: str
+def test_payments_are_taken_in_every_status_but_cancelled_and_never_dated_in_the_future(  # noqa: PLR0917 - fixtures
+    admin_client: TestClient,
+    vehicle: Vehicle,
+    spare_vehicle: Vehicle,
+    session: Session,
+    clock: FixedClock,
+    status: str,
 ) -> None:
-    order, dropped = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    order, dropped = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
+    work = f"{ORDERS}/{order['id']}/work-items"
+    item = _ok(admin_client.post(work, json={"kind": "part", "description": "Pads", "unit_price_cents": 80_000}), 201)
+    _ok(admin_client.post(f"{work}/{item['id']}/status", json={"status": "done"}))
     before = _reach(admin_client, order["id"], status)
     _reach(admin_client, dropped["id"], "cancelled")
     snapshot = _snapshot(session)
@@ -828,15 +840,15 @@ def test_payments_are_taken_in_every_status_but_cancelled_and_never_dated_in_the
     assert unchanged == snapshot
     assert paid == before | {
         "payments": paid["payments"],
-        "balance": NO_BALANCE | {"paid_cents": 50_000, "due_cents": -50_000},
+        "balance": before["balance"] | {"paid_cents": 50_000, "due_cents": 30_000},
     }
     assert len(paid["payments"]) == 1
 
 
 def test_an_order_holds_at_most_one_hundred_payments_cancelled_ones_included(
-    admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session
+    admin_client: TestClient, admin: User, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    full, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    full, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     _fill_payments(session, full["id"], admin.id, MAX_PAYMENTS - 1)
 
     last = _ok(_pay(admin_client, full["id"]), 201)
@@ -899,9 +911,9 @@ def test_a_payment_is_cancelled_with_a_reason_in_any_status_and_nothing_is_delet
 
 
 def test_a_payment_is_cancelled_once_only_in_its_own_order_and_never_deleted(
-    admin_client: TestClient, vehicle: Vehicle, session: Session
+    admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
-    order, other = _order(admin_client, vehicle), _order(admin_client, vehicle)
+    order, other = _order(admin_client, vehicle), _order(admin_client, spare_vehicle)
     payment = _ok(_pay(admin_client, order["id"]), 201)["payments"][0]
     path = f"{ORDERS}/{order['id']}/payments/{payment['id']}"
     done = _ok(_cancel(admin_client, order["id"], payment["id"]))
@@ -955,10 +967,10 @@ def test_the_balance_adds_work_and_storage_and_takes_off_the_payments_that_stand
     clock.advance(4 * DAY + timedelta(hours=1))
     _ok(_pay(admin_client, order["id"], amount_cents=30_000), 201)
     clock.advance(timedelta(minutes=1))
-    mistaken = _ok(_pay(admin_client, order["id"], amount_cents=99_000), 201)["payments"][1]
+    mistaken = _ok(_pay(admin_client, order["id"], amount_cents=45_000), 201)["payments"][1]
 
     owed = _ok(_cancel(admin_client, order["id"], mistaken["id"]))
-    overpaid = _ok(_pay(admin_client, order["id"], amount_cents=100_000), 201)
+    settled = _ok(_pay(admin_client, order["id"], amount_cents=40_000), 201)
 
     assert owed["totals"]["total_cents"] == 45_000
     assert owed["balance"] == {
@@ -968,14 +980,14 @@ def test_the_balance_adds_work_and_storage_and_takes_off_the_payments_that_stand
         "paid_cents": 30_000,
         "due_cents": 45_000,
     }
-    assert overpaid["balance"] == owed["balance"] | {"paid_cents": 130_000, "due_cents": -55_000}
+    assert settled["balance"] == owed["balance"] | {"paid_cents": 70_000, "due_cents": 5_000}
 
 
 def test_the_payment_method_of_the_form_is_stored_changed_and_cleared_like_the_fuel_level(
-    admin_client: TestClient, admin: User, vehicle: Vehicle, session: Session
+    admin_client: TestClient, admin: User, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session
 ) -> None:
     created = _order(admin_client, vehicle, payment_method="card")
-    blank = _order(admin_client, vehicle, payment_method="")
+    blank = _order(admin_client, spare_vehicle, payment_method="")
     path = f"{ORDERS}/{created['id']}"
 
     changed = _ok(admin_client.patch(path, json={"payment_method": "transfer"}))

@@ -6,8 +6,8 @@ from uuid import UUID, uuid4
 
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditAction
-from app.modules.vehicles.domain.errors import VehicleNotFoundError
-from app.modules.vehicles.domain.ports import CustomerDirectory, VehicleRepository
+from app.modules.vehicles.domain.errors import OwnerOfReceivedVehicleError, VehicleNotFoundError
+from app.modules.vehicles.domain.ports import CustomerDirectory, OpenOrders, VehicleRepository
 from app.modules.vehicles.domain.vehicle import (
     AUDIT_ENTITY,
     Vehicle,
@@ -114,12 +114,20 @@ class GetVehicle:
 
 
 class UpdateVehicle:
+    """Corrects a vehicle or gives it another owner, who cannot change while the vehicle has an open order."""
+
     def __init__(
-        self, uow: UnitOfWork, vehicles: VehicleRepository, customers: CustomerDirectory, audit: AuditTrail
+        self,
+        uow: UnitOfWork,
+        vehicles: VehicleRepository,
+        customers: CustomerDirectory,
+        orders: OpenOrders,
+        audit: AuditTrail,
     ) -> None:
         self._uow = uow
         self._vehicles = vehicles
         self._customers = customers
+        self._orders = orders
         self._audit = audit
 
     def __call__(self, actor_id: UUID, vehicle_id: UUID, command: UpdateVehicleCommand) -> Vehicle:
@@ -140,6 +148,9 @@ class UpdateVehicle:
             )
             if updated.customer_id != current.customer_id:
                 self._customers.ensure_exists(updated.customer_id)
+                # Asked once the vehicle is locked: an order being created has locked it too.
+                if self._orders.has_open_order(vehicle_id):
+                    raise OwnerOfReceivedVehicleError
             if updated != current:
                 self._vehicles.update(updated)
                 self._audit.record(
@@ -160,8 +171,9 @@ class VehicleLookup:
     def __init__(self, vehicles: VehicleRepository) -> None:
         self._vehicles = vehicles
 
-    def find(self, vehicle_id: UUID) -> Vehicle | None:
-        return self._vehicles.get(vehicle_id)
+    def find_for_update(self, vehicle_id: UUID) -> Vehicle | None:
+        """The vehicle, locked until the transaction ends, so that its owner cannot change meanwhile."""
+        return self._vehicles.get_for_update(vehicle_id)
 
     def find_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]:
         return self._vehicles.get_many(vehicle_ids)

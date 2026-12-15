@@ -15,6 +15,7 @@ from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddPayment,
     AddWorkItem,
+    CancelNotification,
     CancelPayment,
     ChangeOrderStatus,
     ChangeWorkItemStatus,
@@ -35,6 +36,7 @@ from app.modules.orders.infrastructure.dependencies import (
     get_add_damage_mark,
     get_add_payment,
     get_add_work_item,
+    get_cancel_notification,
     get_cancel_payment,
     get_change_order_status,
     get_change_work_item_status,
@@ -56,6 +58,7 @@ from app.modules.orders.infrastructure.schemas import (
     DamageMarkUpdate,
     InventoryConceptList,
     InventoryReplace,
+    NotificationCancel,
     NotificationCreate,
     OrderCreate,
     OrderOut,
@@ -108,7 +111,11 @@ def list_orders(  # noqa: PLR0913, PLR0917 - one parameter per filter of the lis
     limit: PageLimit = DEFAULT_PAGE_SIZE,
     offset: PageOffset = 0,
 ) -> OrderPage:
-    """Orders, the most recently received first. `q` is a folio number, part of the customer's name or of the plates."""
+    """Orders, the most recently received first.
+
+    `q` is a folio (`8`, `G8` or `G-8`), part of the name of the customer or part of the plates, as the
+    listing shows them: a closed order is found by the customer and the vehicle it was closed with.
+    """
     page = use_case(q=q, status=status, customer_id=customer_id, vehicle_id=vehicle_id, limit=limit, offset=offset)
     return OrderPage.from_domain(page)
 
@@ -210,7 +217,7 @@ def change_work_item_status(
     actor: Actor,
     use_case: Annotated[ChangeWorkItemStatus, Depends(get_change_work_item_status)],
 ) -> WorkItemOut:
-    """Move a work item forward, or cancel it with a reason. `done` and `cancelled` are final."""
+    """Move a work item forward, reopen a `done` one, or cancel it with a reason. `cancelled` is final."""
     return WorkItemOut.from_domain(use_case(actor.id, order_id, item_id, body.status, body.reason))
 
 
@@ -236,6 +243,21 @@ def record_notification(
     return OrderOut.from_domain(use_case(actor.id, order_id, body.to_command()))
 
 
+@router.post("/{order_id}/notifications/{notification_id}/cancel", responses=problem_responses(404, 409))
+def cancel_notification(
+    order_id: UUID,
+    notification_id: UUID,
+    body: NotificationCancel,
+    actor: Actor,
+    use_case: Annotated[CancelNotification, Depends(get_cancel_notification)],
+) -> OrderOut:
+    """Cancel a notice written down by mistake, with the reason. It stays listed and no longer counts.
+
+    Without any other notice a `notified` order goes back to `finished`.
+    """
+    return OrderOut.from_domain(use_case(actor.id, order_id, notification_id, body.reason))
+
+
 @router.post("/{order_id}/payments", status_code=201, responses=problem_responses(404, 409))
 def add_payment(
     order_id: UUID,
@@ -243,7 +265,7 @@ def add_payment(
     actor: Actor,
     use_case: Annotated[AddPayment, Depends(get_add_payment)],
 ) -> OrderOut:
-    """Receive money for the order. The caller is who received it."""
+    """Receive money for the order. The caller is who received it. A repeated `request_id` charges once."""
     return OrderOut.from_domain(use_case(actor.id, order_id, body.to_command()))
 
 

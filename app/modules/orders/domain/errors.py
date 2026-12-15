@@ -105,6 +105,10 @@ class PaymentNotFoundError(NotFoundError):
     detail = "Payment not found"
 
 
+class NotificationNotFoundError(NotFoundError):
+    detail = "Notice not found"
+
+
 class TooManyWorkItemsError(ConflictError):
     detail = "This order already has the most work items allowed"
 
@@ -115,6 +119,10 @@ class WorkItemClosedError(ConflictError):
 
 class WorkStatusChangeNotAllowedError(ConflictError):
     detail = "That status change is not allowed"
+
+
+class UnfinishedWorkError(ConflictError):
+    detail = "An order with unfinished work cannot be delivered"
 
 
 class CancelReasonRequiredError(ConflictError):
@@ -137,8 +145,26 @@ class PromisedBeforeReceptionError(ConflictError):
     detail = "The promised date cannot be before the reception"
 
 
+class ReceptionInFutureError(ConflictError):
+    """A conflict, not an invalid value: the same date is fine once it has come."""
+
+    detail = "The reception date cannot be in the future"
+
+
+class ReceptionAfterStatusChangeError(ConflictError):
+    detail = "The reception date cannot be after the first change of status"
+
+
+class ReceptionAfterNoticeError(ConflictError):
+    detail = "The reception date cannot be after the first notice to the customer"
+
+
 class VehicleOfAnotherCustomerError(ConflictError):
     detail = "The vehicle does not belong to that customer"
+
+
+class VehicleAlreadyReceivedError(ConflictError):
+    detail = "That vehicle already has an open order"
 
 
 class FolioAlreadyTakenError(ConflictError):
@@ -167,6 +193,10 @@ class TooManyNotificationsError(ConflictError):
     detail = "This order already has the most notices allowed"
 
 
+class NotificationAlreadyCancelledError(ConflictError):
+    detail = "That notice is already cancelled"
+
+
 class OrderCancelledError(ConflictError):
     detail = "A cancelled order takes no payments"
 
@@ -175,6 +205,20 @@ class PaymentInFutureError(ConflictError):
     """A conflict, not an invalid value: the date is fine by itself and wrong only next to the clock."""
 
     detail = "The payment date cannot be in the future"
+
+
+class PaymentLongBeforeReceptionError(ConflictError):
+    """A conflict, not an invalid value: the date is fine by itself and wrong only for that order."""
+
+    detail = "The payment date cannot be more than 30 days before the reception"
+
+
+class PaymentAboveDebtError(ConflictError):
+    detail = "The payment is more than what is owed"
+
+
+class PaymentRequestReusedError(ConflictError):
+    detail = "That payment request was already used with other data"
 
 
 class TooManyPaymentsError(ConflictError):

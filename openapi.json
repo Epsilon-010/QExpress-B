@@ -174,7 +174,7 @@
         "type": "object"
       },
       "BalanceOut": {
-        "description": "What the order costs and what was paid, in cents.\n\n`work_cents` is the total of the work, `charged_cents` adds the storage to it, `paid_cents`\nadds the payments that are not cancelled and `due_cents` is what is left: negative when the\ncustomer paid more.",
+        "description": "What the order costs and what was paid, in cents.\n\n`work_cents` is the total of the work, `charged_cents` adds the storage to it, `paid_cents`\nadds the payments that are not cancelled and `due_cents` is what is left: negative when the\ncustomer paid more. A cancelled order charges no work and no storage, so what was paid is owed back.",
         "properties": {
           "charged_cents": {
             "title": "Charged Cents",
@@ -358,7 +358,19 @@
         "type": "object"
       },
       "CustomerSummary": {
+        "description": "The customer of an order: as it is now while the order is open, as it was when it was closed after that.",
         "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -371,12 +383,37 @@
           "phone": {
             "title": "Phone",
             "type": "string"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code"
+          },
+          "rfc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rfc"
           }
         },
         "required": [
           "id",
           "name",
-          "phone"
+          "phone",
+          "address",
+          "postal_code",
+          "rfc"
         ],
         "title": "CustomerSummary",
         "type": "object"
@@ -812,6 +849,24 @@
         "title": "LoginIn",
         "type": "object"
       },
+      "NotificationCancel": {
+        "additionalProperties": false,
+        "description": "Why the notice is cancelled. A notice is cancelled once (409 after that) and never deleted.",
+        "properties": {
+          "reason": {
+            "maxLength": 300,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x85\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "NotificationCancel",
+        "type": "object"
+      },
       "NotificationChannel": {
         "enum": [
           "call",
@@ -822,7 +877,7 @@
       },
       "NotificationCreate": {
         "additionalProperties": false,
-        "description": "A notice to the customer that the vehicle is ready; only a `finished` or `notified` order takes one (409).\n\n`phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is\nnow when missing; it cannot be before the reception nor in the future (409). An order holds a\nlimited number of notices (409 beyond it).",
+        "description": "A notice to the customer that the vehicle is ready; only a `finished` or `notified` order takes one (409).\n\n`phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is\nnow when missing; it cannot be before the reception nor in the future (409). An order holds a\nlimited number of notices, cancelled ones included (409 beyond it).",
         "properties": {
           "channel": {
             "$ref": "#/components/schemas/NotificationChannel"
@@ -861,7 +916,31 @@
         "type": "object"
       },
       "NotificationOut": {
+        "description": "`cancelled_at` and `cancel_reason` come together, only on a cancelled notice.",
         "properties": {
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Reason"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
           "channel": {
             "$ref": "#/components/schemas/NotificationChannel"
           },
@@ -895,14 +974,16 @@
           "phone",
           "notified_at",
           "notified_by",
-          "notified_by_name"
+          "notified_by_name",
+          "cancelled_at",
+          "cancel_reason"
         ],
         "title": "NotificationOut",
         "type": "object"
       },
       "OrderCreate": {
         "additionalProperties": false,
-        "description": "The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.\n\n`received_at` is now when missing; `promised_at` cannot be before it (409). Dates carry their time zone.\nBlank optional text is stored as no value. The vehicle has to belong to the customer.",
+        "description": "The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.\n\n`received_at` is now when missing and cannot be in the future (409); `promised_at` cannot be before\nit (409). Dates carry their time zone.\nBlank optional text is stored as no value. The vehicle has to belong to the customer and cannot have\nanother order that is neither delivered nor cancelled (409).",
         "properties": {
           "color_tag": {
             "anyOf": [
@@ -1384,7 +1465,7 @@
       },
       "OrderStatusChange": {
         "additionalProperties": false,
-        "description": "Among `received`, `diagnosing`, `awaiting_approval`, `in_progress` and `finished` an order\nmoves to any other of them, forward or back. `delivered` is reached only from `finished` or\n`notified`, and `notified` only by recording a notice, never here. An order that is not\ndelivered is cancelled with a `note`, which is the reason. `delivered` and `cancelled` are final.\n\nAny move may carry a `note`. A move that is not allowed and a cancellation without note are a 409.",
+        "description": "Among `received`, `diagnosing`, `awaiting_approval`, `in_progress` and `finished` an order\nmoves to any other of them, forward or back. `delivered` is reached only from `finished` or\n`notified`, once no work item is `pending` or `in_progress` (409), and `notified` only by\nrecording a notice, never here. An order that is not delivered is cancelled with a `note`,\nwhich is the reason. `delivered` and `cancelled` are final.\n\nAny move may carry a `note`. A move that is not allowed and a cancellation without note are a 409.",
         "properties": {
           "note": {
             "anyOf": [
@@ -1441,7 +1522,7 @@
       },
       "OrderUpdate": {
         "additionalProperties": false,
-        "description": "Send only the fields to change; a missing or null field is left as it is.\n\nAn empty string clears the fuel level, the tower, the color tag, the phone to notify, the notes\nor the payment method.\nThe promised date and the odometer can be changed but not cleared; a promised date before the\nreception is a 409.",
+        "description": "Send only the fields to change; a missing or null field is left as it is.\n\nAn empty string clears the fuel level, the tower, the color tag, the phone to notify, the notes\nor the payment method.\nThe dates and the odometer can be changed but not cleared; a promised date before the reception is\na 409. So is a reception in the future, after the first change of status or the first notice that\nstands, or more than 30 days after a payment that stands. The first step of the timeline moves with\nthe reception.",
         "properties": {
           "color_tag": {
             "anyOf": [
@@ -1544,6 +1625,19 @@
             ],
             "title": "Promised At"
           },
+          "received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?!0001-|9999-)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
           "tower": {
             "anyOf": [
               {
@@ -1581,7 +1675,7 @@
       },
       "PaymentCreate": {
         "additionalProperties": false,
-        "description": "Money received for the order, in whole cents. A cancelled order takes no payments (409).\n\n`paid_at` is now when missing and cannot be in the future (409). An order holds a limited\nnumber of payments, cancelled ones included (409 beyond it).",
+        "description": "Money received for the order, in whole cents. A cancelled order takes no payments (409).\n\nOnce the order is `finished`, `notified` or `delivered` the amount cannot be more than\n`balance.due_cents` (409); before that it is an advance of any amount. `paid_at` is now when\nmissing; it cannot be in the future nor more than 30 days before the reception (409). An order\nholds a limited number of payments, cancelled ones included (409 beyond it).\n\n`request_id` is an id the caller makes up for this payment. Sending the same request again\nanswers like the first time and takes no second payment; the same id with other data, or on\nanother order, is a 409.",
         "properties": {
           "amount_cents": {
             "maximum": 9999999999.0,
@@ -1604,6 +1698,18 @@
               }
             ],
             "title": "Paid At"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           }
         },
         "required": [
@@ -1766,7 +1872,7 @@
         "type": "object"
       },
       "StorageOut": {
-        "description": "The storage of a vehicle that is not picked up, computed on every read and never stored.\n\n`free_until` is three days after the first notice (null without a notice). Each day that\nstarts after it is charged, up to the delivery, the cancellation or, for a vehicle still in\nthe workshop, now.",
+        "description": "The storage of a vehicle that is not picked up, computed on every read and never stored.\n\n`free_until` is three days after the first notice that is not cancelled (null without one). Each day that\nstarts after it is charged, up to the delivery, the cancellation or, for a vehicle still in\nthe workshop, now. A cancelled order shows its storage and is not charged for it: see `balance`.",
         "properties": {
           "days_charged": {
             "title": "Days Charged",
@@ -2383,6 +2489,7 @@
         "type": "object"
       },
       "VehicleSummary": {
+        "description": "The vehicle of an order: as it is now while the order is open, as it was when it was closed after that.",
         "properties": {
           "brand": {
             "title": "Brand",
@@ -2398,6 +2505,17 @@
               }
             ],
             "title": "Color"
+          },
+          "engine_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Number"
           },
           "id": {
             "format": "uuid",
@@ -2449,14 +2567,15 @@
           "type",
           "color",
           "plates",
-          "vin"
+          "vin",
+          "engine_number"
         ],
         "title": "VehicleSummary",
         "type": "object"
       },
       "VehicleUpdate": {
         "additionalProperties": false,
-        "description": "Send only the fields to change; a missing or null field is left as it is.\n\nAn empty string clears the type, the color, the plates, the VIN or the engine number.",
+        "description": "Send only the fields to change; a missing or null field is left as it is.\n\nAn empty string clears the type, the color, the plates, the VIN or the engine number. The owner\n(`customer_id`) cannot change while the vehicle has an order neither delivered nor cancelled (409).",
         "properties": {
           "brand": {
             "anyOf": [
@@ -2706,7 +2825,7 @@
       },
       "WorkItemStatusChange": {
         "additionalProperties": false,
-        "description": "Work moves forward only: `pending` to `in_progress` to `done`, or `pending` straight to `done`.\n\nA `pending` or `in_progress` item is cancelled with a `reason`, which only a cancellation takes.\n`done` and `cancelled` are final. A move that is not allowed, a cancellation without reason and\na reason without cancellation are a 409.",
+        "description": "Work moves forward: `pending` to `in_progress` to `done`, or `pending` straight to `done`.\n\nA `done` item is reopened by moving it back to `in_progress`. Any item that is not cancelled is\ncancelled with a `reason`, which only a cancellation takes; `cancelled` is final. A move that is\nnot allowed, a cancellation without reason and a reason without cancellation are a 409.",
         "properties": {
           "reason": {
             "anyOf": [
@@ -5324,7 +5443,7 @@
     },
     "/api/v1/orders": {
       "get": {
-        "description": "Orders, the most recently received first. `q` is a folio number, part of the customer's name or of the plates.",
+        "description": "Orders, the most recently received first.\n\n`q` is a folio (`8`, `G8` or `G-8`), part of the name of the customer or part of the plates, as the\nlisting shows them: a closed order is found by the customer and the vehicle it was closed with.",
         "operationId": "list_orders_api_v1_orders_get",
         "parameters": [
           {
@@ -7948,9 +8067,316 @@
         ]
       }
     },
+    "/api/v1/orders/{order_id}/notifications/{notification_id}/cancel": {
+      "post": {
+        "description": "Cancel a notice written down by mistake, with the reason. It stays listed and no longer counts.\n\nWithout any other notice a `notified` order goes back to `finished`.",
+        "operationId": "cancel_notification_api_v1_orders__order_id__notifications__notification_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Notification Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationCancel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not authenticated, or the session is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The role of the caller does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The resource does not exist"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request conflicts with the current data"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "loc": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "title": "Loc",
+                            "type": "array"
+                          },
+                          "msg": {
+                            "title": "Msg",
+                            "type": "string"
+                          },
+                          "type": {
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "loc",
+                          "msg",
+                          "type"
+                        ],
+                        "title": "FieldError",
+                        "type": "object"
+                      },
+                      "title": "Errors",
+                      "type": "array"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail",
+                    "errors"
+                  ],
+                  "title": "ValidationProblem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Client error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Cancel Notification",
+        "tags": [
+          "orders"
+        ]
+      }
+    },
     "/api/v1/orders/{order_id}/payments": {
       "post": {
-        "description": "Receive money for the order. The caller is who received it.",
+        "description": "Receive money for the order. The caller is who received it. A repeated `request_id` charges once.",
         "operationId": "add_payment_api_v1_orders__order_id__payments_post",
         "parameters": [
           {
@@ -9707,7 +10133,7 @@
     },
     "/api/v1/orders/{order_id}/work-items/{item_id}/status": {
       "post": {
-        "description": "Move a work item forward, or cancel it with a reason. `done` and `cancelled` are final.",
+        "description": "Move a work item forward, reopen a `done` one, or cancel it with a reason. `cancelled` is final.",
         "operationId": "change_work_item_status_api_v1_orders__order_id__work_items__item_id__status_post",
         "parameters": [
           {

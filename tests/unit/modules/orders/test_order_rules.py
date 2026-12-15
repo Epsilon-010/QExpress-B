@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from app.modules.orders.domain.errors import (
     InvalidTowerError,
     OrderClosedError,
     PromisedBeforeReceptionError,
+    ReceptionInFutureError,
 )
 from app.modules.orders.domain.order import (
     MAX_COLOR_TAG_LENGTH,
@@ -33,6 +35,7 @@ from app.modules.orders.domain.order import (
     normalize_received_at,
     normalize_tower,
 )
+from app.modules.orders.domain.parties import CustomerRecord, OrderParties, VehicleRecord
 
 RECEIVED = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
 
@@ -120,7 +123,7 @@ def test_free_text_fields_have_a_length_limit() -> None:
 def test_the_reception_date_is_kept_in_utc() -> None:
     mexico = timezone(timedelta(hours=-6))
 
-    received = normalize_received_at(datetime(2026, 12, 14, 3, 0, tzinfo=mexico))
+    received = normalize_received_at(datetime(2026, 12, 14, 3, 0, tzinfo=mexico), RECEIVED)
 
     assert received == RECEIVED
     assert received.tzinfo is UTC
@@ -133,7 +136,12 @@ def test_the_reception_date_is_kept_in_utc() -> None:
 )
 def test_a_reception_date_that_is_not_a_moment_in_time_is_rejected(moment: datetime) -> None:
     with pytest.raises(InvalidReceptionDateError, match="Invalid reception date"):
-        normalize_received_at(moment)
+        normalize_received_at(moment, RECEIVED)
+
+
+def test_the_reception_date_is_not_in_the_future() -> None:
+    with pytest.raises(ReceptionInFutureError, match="The reception date cannot be in the future"):
+        normalize_received_at(RECEIVED + timedelta(microseconds=1), RECEIVED)
 
 
 def test_the_promised_date_is_not_before_the_reception() -> None:
@@ -191,6 +199,16 @@ def test_the_audit_snapshot_lists_the_reception_fields_as_json_values() -> None:
     assert _order().audit_snapshot()["promised_at"] is None
 
 
+@pytest.mark.parametrize("text", ["8", "G8", "g8", "G-8", "g-8", " G-8 ", "G-0008"])
+def test_a_search_reads_the_folio_as_it_is_shown(text: str) -> None:
+    assert OrderSearch.parse(text) == OrderSearch(text=text.strip(), folio_number=8)
+
+
+@pytest.mark.parametrize("text", ["G", "G-", "G--8", "G 8", "-8", "GG8", "H-8", "8G", "G-0", "G-2147483648", "G-٨"])
+def test_anything_else_is_only_text(text: str) -> None:
+    assert OrderSearch.parse(text) == OrderSearch(text=text, folio_number=None)
+
+
 def test_a_search_reads_a_folio_number_only_from_digits() -> None:
     assert OrderSearch.parse(None) is None
     assert OrderSearch.parse("  ") is None
@@ -227,3 +245,21 @@ def test_a_match_is_the_folio_or_one_of_the_customers_or_one_of_the_vehicles() -
     assert OrderQuery(match=OrderMatch(None, frozenset({order.customer_id}), frozenset())).accepts(order)
     assert OrderQuery(match=OrderMatch(None, frozenset(), frozenset({order.vehicle_id}))).accepts(order)
     assert not OrderQuery(status=OrderStatus.FINISHED, match=OrderMatch(7, frozenset(), frozenset())).accepts(order)
+
+
+def test_a_closed_order_is_matched_by_what_it_kept_and_not_by_who_its_customer_is_now() -> None:
+    order = _order()
+    kept = OrderParties(
+        CustomerRecord(order.customer_id, "Customer 1", "5551234567", None, None, None),
+        VehicleRecord(order.vehicle_id, "Nissan", "Versa", None, None, "ABC7890", None, None),
+    )
+    closed = replace(order, status=OrderStatus.DELIVERED, closed_with=kept)
+    ids = (frozenset({order.customer_id}), frozenset({order.vehicle_id}))
+
+    assert not OrderMatch(None, *ids).matches(closed)
+    assert not OrderMatch(None, *ids, name="renamed", plates="ZZZ").matches(closed)
+    assert OrderMatch(None, *ids, name="CUSTOMER", plates=None).matches(closed)
+    assert OrderMatch(None, *ids, name="c78", plates="C78").matches(closed)
+    assert OrderMatch(7, frozenset(), frozenset()).matches(closed)
+    # An open order has kept nothing: only the ids say who its customer is.
+    assert not OrderMatch(None, frozenset(), frozenset(), name="Customer", plates="ABC").matches(order)

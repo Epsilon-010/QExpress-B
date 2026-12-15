@@ -16,7 +16,7 @@ from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
 from app.modules.orders.domain.notification import OrderNotification
-from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
+from app.modules.orders.domain.order import CLOSED_STATUSES, OrderQuery, ServiceOrder, StatusChange
 from app.modules.orders.domain.payment import Payment
 from app.modules.orders.domain.work import WorkItem
 from app.modules.users.domain.errors import EmailAlreadyInUseError
@@ -324,7 +324,12 @@ class InMemoryOrders:
         self.rows[order.id] = order
 
     def update_status(self, order: ServiceOrder) -> None:
-        self.rows[order.id] = replace(self.rows[order.id], status=order.status, delivered_at=order.delivered_at)
+        self.rows[order.id] = replace(
+            self.rows[order.id],
+            status=order.status,
+            delivered_at=order.delivered_at,
+            closed_with=order.closed_with,
+        )
 
     def save_tracking_link(self, order: ServiceOrder) -> None:
         self.rows[order.id] = replace(self.rows[order.id], tracking=order.tracking)
@@ -339,6 +344,11 @@ class InMemoryOrders:
         self.locked.append(order_id)
         return self.rows.get(order_id)
 
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        return any(
+            order.vehicle_id == vehicle_id and order.status not in CLOSED_STATUSES for order in self.rows.values()
+        )
+
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         found = [order for order in self.rows.values() if query.accepts(order)]
         found.sort(key=lambda order: (order.received_at, order.folio_number), reverse=True)
@@ -349,6 +359,14 @@ class InMemoryOrders:
 
     def add_status_change(self, change: StatusChange) -> None:
         self.history.append(change)
+
+    def redate_reception_step(self, order: ServiceOrder) -> None:
+        self.history = [
+            replace(change, changed_at=order.received_at)
+            if change.order_id == order.id and change.from_status is None
+            else change
+            for change in self.history
+        ]
 
     def status_history(self, order_id: UUID) -> list[StatusChange]:
         return [change for change in self.history if change.order_id == order_id]
@@ -403,7 +421,14 @@ class InMemoryOrders:
     def count_notifications(self, order_id: UUID) -> int:
         return len(self.notifications(order_id))
 
+    def get_notification(self, order_id: UUID, notification_id: UUID) -> OrderNotification | None:
+        notice = self.notices.get(notification_id)
+        return notice if notice is not None and notice.order_id == order_id else None
+
     def add_notification(self, notification: OrderNotification) -> None:
+        self.notices[notification.id] = notification
+
+    def update_notification(self, notification: OrderNotification) -> None:
         self.notices[notification.id] = notification
 
     def payments(self, order_id: UUID) -> list[Payment]:
@@ -416,6 +441,9 @@ class InMemoryOrders:
     def get_payment(self, order_id: UUID, payment_id: UUID) -> Payment | None:
         payment = self.paid.get(payment_id)
         return payment if payment is not None and payment.order_id == order_id else None
+
+    def find_payment_by_request(self, request_id: UUID) -> Payment | None:
+        return next((payment for payment in self.paid.values() if payment.request_id == request_id), None)
 
     def add_payment(self, payment: Payment) -> None:
         self.paid[payment.id] = payment

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Uuid,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modules.orders.domain.damage import MAX_DAMAGE_NOTE_LENGTH, DamageType, DamageView
@@ -105,6 +106,8 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
     # The private link of the customer. Stored as it is, because the staff copies it again from the order.
     tracking_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     tracking_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {"customer": {...}, "vehicle": {...}} as they were when the order was closed; null while it is open.
+    closed_snapshot: Mapped[dict[str, dict[str, str | None]] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class OrderInventoryItemModel(UUIDPrimaryKey, CreatedAt, Base):
@@ -170,7 +173,7 @@ class OrderWorkItemModel(UUIDPrimaryKey, CreatedAt, Base):
 
 
 class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
-    """The timeline of an order. Append-only."""
+    """The timeline of an order. Steps are only added; the date of the first one follows the reception."""
 
     __tablename__ = "order_status_history"
     __table_args__ = (
@@ -187,16 +190,24 @@ class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
 
 
 class OrderNotificationModel(UUIDPrimaryKey, CreatedAt, Base):
-    """A notice to the customer that the vehicle is ready. Append-only: the first one starts the storage."""
+    """A notice to the customer that the vehicle is ready. The first one that stands starts the storage.
+
+    Rows are never deleted: a notice is cancelled with a reason.
+    """
 
     __tablename__ = "order_notifications"
-    __table_args__ = (CheckConstraint(_one_of("channel", NotificationChannel), name="channel"),)
+    __table_args__ = (
+        CheckConstraint(_one_of("channel", NotificationChannel), name="channel"),
+        CheckConstraint("(cancelled_at IS NULL) = (cancel_reason IS NULL)", name="cancellation"),
+    )
 
     order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
     channel: Mapped[str] = mapped_column(String(20))
     phone: Mapped[str] = mapped_column(String(MAX_PHONE_LENGTH))
     notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     notified_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(String(MAX_CANCEL_REASON_LENGTH))
 
 
 class PaymentModel(UUIDPrimaryKey, CreatedAt, Base):
@@ -215,5 +226,7 @@ class PaymentModel(UUIDPrimaryKey, CreatedAt, Base):
     amount_cents: Mapped[int] = mapped_column(BigInteger)
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     received_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    # How the browser names the request. This unique constraint is what guarantees one payment per request.
+    request_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(String(MAX_CANCEL_REASON_LENGTH))

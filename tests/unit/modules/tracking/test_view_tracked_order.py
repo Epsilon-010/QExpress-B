@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.orders.application.tracking import TrackedOrderLookup
 from app.modules.orders.application.use_cases import GenerateTrackingLink
 from app.modules.orders.domain.order import OrderStatus, ServiceOrder, StatusChange
@@ -57,7 +58,9 @@ class Page:
 
     @property
     def view(self) -> ViewTrackedOrder:
-        lookup = TrackedOrderLookup(self.world.orders, VehicleLookup(self.world.vehicles))
+        lookup = TrackedOrderLookup(
+            self.world.orders, CustomerLookup(self.world.customers), VehicleLookup(self.world.vehicles)
+        )
         return ViewTrackedOrder(self.uow, lookup, self.failures, self.world.clock)
 
     def refusal(self, token: str, client_ip: str = IP) -> tuple[type[DomainError], str]:

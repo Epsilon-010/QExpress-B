@@ -29,6 +29,7 @@ from app.modules.orders.domain.errors import (
     WorkStatusChangeNotAllowedError,
 )
 from app.modules.orders.domain.order import OrderStatus
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.modules.orders.domain.work import MAX_WORK_ITEMS, WorkItem, WorkKind, WorkStatus, WorkTotals
 from app.modules.workers.application.use_cases import WorkerLookup
 from app.modules.workers.domain.errors import WorkerInactiveError, WorkerNotFoundError
@@ -402,7 +403,9 @@ def test_a_finished_or_cancelled_item_cannot_be_edited(status: WorkStatus) -> No
     assert _nothing_happened(world)
 
 
-@pytest.mark.parametrize(("start", "end"), [(PENDING, IN_PROGRESS), (PENDING, DONE), (IN_PROGRESS, DONE)])
+@pytest.mark.parametrize(
+    ("start", "end"), [(PENDING, IN_PROGRESS), (PENDING, DONE), (IN_PROGRESS, DONE), (DONE, IN_PROGRESS)]
+)
 def test_a_status_move_is_stored_and_audited_as_a_status_change(start: WorkStatus, end: WorkStatus) -> None:
     world = World()
     order = world.stored()
@@ -425,7 +428,7 @@ def test_a_status_move_is_stored_and_audited_as_a_status_change(start: WorkStatu
     assert entry.changes == {"status": {"before": start.value, "after": end.value}}
 
 
-@pytest.mark.parametrize("start", [PENDING, IN_PROGRESS])
+@pytest.mark.parametrize("start", [PENDING, IN_PROGRESS, DONE])
 def test_cancelling_stores_the_reason_and_audits_a_cancellation(start: WorkStatus) -> None:
     world = World()
     order = world.stored()
@@ -456,15 +459,14 @@ def test_cancelling_stores_the_reason_and_audits_a_cancellation(start: WorkStatu
         (IN_PROGRESS, PENDING, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (IN_PROGRESS, IN_PROGRESS, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (DONE, PENDING, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
-        (DONE, IN_PROGRESS, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (DONE, DONE, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
-        (DONE, CANCELLED, "No longer wanted", WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (CANCELLED, PENDING, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (CANCELLED, IN_PROGRESS, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (CANCELLED, DONE, None, WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (CANCELLED, CANCELLED, "Again", WorkStatusChangeNotAllowedError, "That status change is not allowed"),
         (PENDING, CANCELLED, None, CancelReasonRequiredError, "A reason is needed to cancel"),
         (IN_PROGRESS, CANCELLED, None, CancelReasonRequiredError, "A reason is needed to cancel"),
+        (DONE, CANCELLED, None, CancelReasonRequiredError, "A reason is needed to cancel"),
         (PENDING, CANCELLED, "r" * 301, InvalidCancelReasonError, "Invalid cancel reason"),
         (PENDING, IN_PROGRESS, "No longer wanted", CancelReasonNotExpectedError, "A reason is only for cancelling"),
         (PENDING, DONE, "No longer wanted", CancelReasonNotExpectedError, "A reason is only for cancelling"),
@@ -569,8 +571,8 @@ def test_an_order_without_work_is_read_as_it_was_before_work_items_existed() -> 
     assert detail.totals == WorkTotals(parts_cents=0, labor_cents=0, outsourced_cents=0)
     assert (detail.order, detail.customer, detail.vehicle, detail.advisor_name) == (
         order,
-        world.customer,
-        world.vehicle,
+        CustomerRecord.of(world.customer),
+        VehicleRecord.of(world.vehicle),
         "Staff 1",
     )
     assert (detail.inventory, detail.damage_marks) == ([], [])

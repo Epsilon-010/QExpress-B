@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 from app.modules.audit.infrastructure.composition import build_audit_trail
 from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
+from app.modules.orders.application.open_orders import OpenOrderLookup
+from app.modules.orders.infrastructure.repository import SqlAlchemyOrderRepository
 from app.modules.vehicles.application.use_cases import CreateVehicle, GetVehicle, ListVehicles, UpdateVehicle
 from app.modules.vehicles.infrastructure.repository import SqlAlchemyVehicleRepository
 from app.shared.infrastructure.database import get_session
@@ -43,5 +45,6 @@ def get_update_vehicle(session: SessionDep) -> UpdateVehicle:
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyVehicleRepository(session),
         _customers(session),
+        OpenOrderLookup(SqlAlchemyOrderRepository(session)),
         build_audit_trail(session),
     )

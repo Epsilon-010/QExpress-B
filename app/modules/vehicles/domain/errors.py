@@ -33,5 +33,9 @@ class VehicleNotFoundError(NotFoundError):
     detail = "Vehicle not found"
 
 
+class OwnerOfReceivedVehicleError(ConflictError):
+    detail = "The owner of a vehicle with an open order cannot change"
+
+
 class VinAlreadyRegisteredError(ConflictError):
     detail = "That serial number is already registered"

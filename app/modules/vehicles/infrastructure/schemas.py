@@ -57,7 +57,8 @@ class VehicleCreate(Input):
 class VehicleUpdate(Input):
     """Send only the fields to change; a missing or null field is left as it is.
 
-    An empty string clears the type, the color, the plates, the VIN or the engine number.
+    An empty string clears the type, the color, the plates, the VIN or the engine number. The owner
+    (`customer_id`) cannot change while the vehicle has an order neither delivered nor cancelled (409).
     """
 
     customer_id: UUID | None = None

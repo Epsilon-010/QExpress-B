@@ -6,7 +6,6 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StrictBool
 
-from app.modules.customers.domain.customer import Customer
 from app.modules.orders.application.use_cases import (
     AddDamageMarkCommand,
     AddPaymentCommand,
@@ -44,6 +43,7 @@ from app.modules.orders.domain.order import (
     FuelLevel,
     OrderStatus,
 )
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.modules.orders.domain.payment import MAX_PAYMENT_CENTS, Balance, PaymentMethod
 from app.modules.orders.domain.tracking import SharedLink
 from app.modules.orders.domain.work import (
@@ -55,7 +55,6 @@ from app.modules.orders.domain.work import (
     WorkStatus,
     WorkTotals,
 )
-from app.modules.vehicles.domain.vehicle import Vehicle
 from app.shared.domain.pagination import Page
 from app.shared.infrastructure.http.fields import (
     OPTIONAL_TEXT_PATTERN,
@@ -111,8 +110,10 @@ AmountCents = Annotated[int, Field(ge=1, le=MAX_PAYMENT_CENTS), BeforeValidator(
 class OrderCreate(Input):
     """The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.
 
-    `received_at` is now when missing; `promised_at` cannot be before it (409). Dates carry their time zone.
-    Blank optional text is stored as no value. The vehicle has to belong to the customer.
+    `received_at` is now when missing and cannot be in the future (409); `promised_at` cannot be before
+    it (409). Dates carry their time zone.
+    Blank optional text is stored as no value. The vehicle has to belong to the customer and cannot have
+    another order that is neither delivered nor cancelled (409).
     """
 
     customer_id: UUID
@@ -148,10 +149,13 @@ class OrderUpdate(Input):
 
     An empty string clears the fuel level, the tower, the color tag, the phone to notify, the notes
     or the payment method.
-    The promised date and the odometer can be changed but not cleared; a promised date before the
-    reception is a 409.
+    The dates and the odometer can be changed but not cleared; a promised date before the reception is
+    a 409. So is a reception in the future, after the first change of status or the first notice that
+    stands, or more than 30 days after a payment that stands. The first step of the timeline moves with
+    the reception.
     """
 
+    received_at: Moment | None = None
     promised_at: Moment | None = None
     odometer_km: OdometerKm | None = None
     fuel_level: FuelLevelText | None = None
@@ -163,6 +167,7 @@ class OrderUpdate(Input):
 
     def to_command(self) -> UpdateOrderCommand:
         return UpdateOrderCommand(
+            received_at=self.received_at,
             promised_at=self.promised_at,
             odometer_km=self.odometer_km,
             fuel_level=self.fuel_level,
@@ -177,8 +182,9 @@ class OrderUpdate(Input):
 class OrderStatusChange(Input):
     """Among `received`, `diagnosing`, `awaiting_approval`, `in_progress` and `finished` an order
     moves to any other of them, forward or back. `delivered` is reached only from `finished` or
-    `notified`, and `notified` only by recording a notice, never here. An order that is not
-    delivered is cancelled with a `note`, which is the reason. `delivered` and `cancelled` are final.
+    `notified`, once no work item is `pending` or `in_progress` (409), and `notified` only by
+    recording a notice, never here. An order that is not delivered is cancelled with a `note`,
+    which is the reason. `delivered` and `cancelled` are final.
 
     Any move may carry a `note`. A move that is not allowed and a cancellation without note are a 409.
     """
@@ -192,7 +198,7 @@ class NotificationCreate(Input):
 
     `phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is
     now when missing; it cannot be before the reception nor in the future (409). An order holds a
-    limited number of notices (409 beyond it).
+    limited number of notices, cancelled ones included (409 beyond it).
     """
 
     channel: NotificationChannel
@@ -203,19 +209,34 @@ class NotificationCreate(Input):
         return RecordNotificationCommand(channel=self.channel, phone=self.phone, notified_at=self.notified_at)
 
 
+class NotificationCancel(Input):
+    """Why the notice is cancelled. A notice is cancelled once (409 after that) and never deleted."""
+
+    reason: CancelReason
+
+
 class PaymentCreate(Input):
     """Money received for the order, in whole cents. A cancelled order takes no payments (409).
 
-    `paid_at` is now when missing and cannot be in the future (409). An order holds a limited
-    number of payments, cancelled ones included (409 beyond it).
+    Once the order is `finished`, `notified` or `delivered` the amount cannot be more than
+    `balance.due_cents` (409); before that it is an advance of any amount. `paid_at` is now when
+    missing; it cannot be in the future nor more than 30 days before the reception (409). An order
+    holds a limited number of payments, cancelled ones included (409 beyond it).
+
+    `request_id` is an id the caller makes up for this payment. Sending the same request again
+    answers like the first time and takes no second payment; the same id with other data, or on
+    another order, is a 409.
     """
 
     method: PaymentMethod
     amount_cents: AmountCents
     paid_at: Moment | None = None
+    request_id: UUID | None = None
 
     def to_command(self) -> AddPaymentCommand:
-        return AddPaymentCommand(method=self.method, amount_cents=self.amount_cents, paid_at=self.paid_at)
+        return AddPaymentCommand(
+            method=self.method, amount_cents=self.amount_cents, paid_at=self.paid_at, request_id=self.request_id
+        )
 
 
 class PaymentCancel(Input):
@@ -225,12 +246,16 @@ class PaymentCancel(Input):
 
 
 class NotificationOut(BaseModel):
+    """`cancelled_at` and `cancel_reason` come together, only on a cancelled notice."""
+
     id: UUID
     channel: NotificationChannel
     phone: str
     notified_at: datetime
     notified_by: UUID
     notified_by_name: str
+    cancelled_at: datetime | None
+    cancel_reason: str | None
 
     @classmethod
     def from_domain(cls, line: NotificationLine) -> Self:
@@ -242,15 +267,17 @@ class NotificationOut(BaseModel):
             notified_at=notification.notified_at,
             notified_by=notification.notified_by,
             notified_by_name=line.notified_by_name,
+            cancelled_at=notification.cancelled_at,
+            cancel_reason=notification.cancel_reason,
         )
 
 
 class StorageOut(BaseModel):
     """The storage of a vehicle that is not picked up, computed on every read and never stored.
 
-    `free_until` is three days after the first notice (null without a notice). Each day that
+    `free_until` is three days after the first notice that is not cancelled (null without one). Each day that
     starts after it is charged, up to the delivery, the cancellation or, for a vehicle still in
-    the workshop, now.
+    the workshop, now. A cancelled order shows its storage and is not charged for it: see `balance`.
     """
 
     free_until: datetime | None
@@ -294,7 +321,7 @@ class BalanceOut(BaseModel):
 
     `work_cents` is the total of the work, `charged_cents` adds the storage to it, `paid_cents`
     adds the payments that are not cancelled and `due_cents` is what is left: negative when the
-    customer paid more.
+    customer paid more. A cancelled order charges no work and no storage, so what was paid is owed back.
     """
 
     work_cents: int
@@ -433,11 +460,11 @@ class WorkItemUpdate(Input):
 
 
 class WorkItemStatusChange(Input):
-    """Work moves forward only: `pending` to `in_progress` to `done`, or `pending` straight to `done`.
+    """Work moves forward: `pending` to `in_progress` to `done`, or `pending` straight to `done`.
 
-    A `pending` or `in_progress` item is cancelled with a `reason`, which only a cancellation takes.
-    `done` and `cancelled` are final. A move that is not allowed, a cancellation without reason and
-    a reason without cancellation are a 409.
+    A `done` item is reopened by moving it back to `in_progress`. Any item that is not cancelled is
+    cancelled with a `reason`, which only a cancellation takes; `cancelled` is final. A move that is
+    not allowed, a cancellation without reason and a reason without cancellation are a 409.
     """
 
     status: WorkStatus
@@ -532,16 +559,30 @@ class InventoryConceptList(BaseModel):
 
 
 class CustomerSummary(BaseModel):
+    """The customer of an order: as it is now while the order is open, as it was when it was closed after that."""
+
     id: UUID
     name: str
     phone: str
+    address: str | None
+    postal_code: str | None
+    rfc: str | None
 
     @classmethod
-    def from_domain(cls, customer: Customer) -> Self:
-        return cls(id=customer.id, name=customer.name, phone=customer.phone)
+    def from_domain(cls, customer: CustomerRecord) -> Self:
+        return cls(
+            id=customer.id,
+            name=customer.name,
+            phone=customer.phone,
+            address=customer.address,
+            postal_code=customer.postal_code,
+            rfc=customer.rfc,
+        )
 
 
 class VehicleSummary(BaseModel):
+    """The vehicle of an order: as it is now while the order is open, as it was when it was closed after that."""
+
     id: UUID
     brand: str
     model: str
@@ -549,9 +590,10 @@ class VehicleSummary(BaseModel):
     color: str | None
     plates: str | None
     vin: str | None
+    engine_number: str | None
 
     @classmethod
-    def from_domain(cls, vehicle: Vehicle) -> Self:
+    def from_domain(cls, vehicle: VehicleRecord) -> Self:
         return cls(
             id=vehicle.id,
             brand=vehicle.brand,
@@ -560,6 +602,7 @@ class VehicleSummary(BaseModel):
             color=vehicle.color,
             plates=vehicle.plates,
             vin=vehicle.vin,
+            engine_number=vehicle.engine_number,
         )
 
 

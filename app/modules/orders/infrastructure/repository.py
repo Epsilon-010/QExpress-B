@@ -1,16 +1,27 @@
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import asdict
 from datetime import UTC
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, case, delete, false, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
-from app.modules.orders.domain.errors import FolioAlreadyTakenError
+from app.modules.orders.domain.errors import FolioAlreadyTakenError, PaymentRequestReusedError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
 from app.modules.orders.domain.notification import NotificationChannel, OrderNotification
-from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.domain.order import (
+    CLOSED_STATUSES,
+    FuelLevel,
+    OrderMatch,
+    OrderQuery,
+    OrderStatus,
+    ServiceOrder,
+    StatusChange,
+)
+from app.modules.orders.domain.parties import CustomerRecord, OrderParties, VehicleRecord
 from app.modules.orders.domain.payment import Payment, PaymentMethod
 from app.modules.orders.domain.tracking import TrackingLink
 from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
@@ -28,6 +39,7 @@ from app.shared.domain.pagination import Page
 
 _FOLIO_CONSTRAINT = "uq_service_orders_folio_number"
 _FOLIO_LOCK = "service_orders:folio"
+_PAYMENT_REQUEST_CONSTRAINT = "uq_payments_request_id"
 
 # Sections left to right and concepts top to bottom, as on the paper form.
 _CATALOG_ORDER = (
@@ -41,6 +53,22 @@ def _to_tracking_link(model: ServiceOrderModel) -> TrackingLink | None:
     if model.tracking_token is None or model.tracking_token_created_at is None:
         return None
     return TrackingLink(token=model.tracking_token, created_at=model.tracking_token_created_at.astimezone(UTC))
+
+
+def _to_snapshot(parties: OrderParties | None) -> dict[str, Any] | None:
+    if parties is None:
+        return None
+    return {name: record | {"id": str(record["id"])} for name, record in asdict(parties).items()}
+
+
+def _to_parties(snapshot: dict[str, Any] | None) -> OrderParties | None:
+    if snapshot is None:
+        return None
+    customer, vehicle = snapshot["customer"], snapshot["vehicle"]
+    return OrderParties(
+        customer=CustomerRecord(**customer | {"id": UUID(customer["id"])}),
+        vehicle=VehicleRecord(**vehicle | {"id": UUID(vehicle["id"])}),
+    )
 
 
 def _to_order(model: ServiceOrderModel) -> ServiceOrder:
@@ -63,6 +91,7 @@ def _to_order(model: ServiceOrderModel) -> ServiceOrder:
         payment_method=PaymentMethod(model.payment_method) if model.payment_method else None,
         created_at=model.created_at.astimezone(UTC),
         tracking=_to_tracking_link(model),
+        closed_with=_to_parties(model.closed_snapshot),
     )
 
 
@@ -122,6 +151,8 @@ def _to_notification(model: OrderNotificationModel) -> OrderNotification:
         notified_at=model.notified_at.astimezone(UTC),
         notified_by=model.notified_by,
         created_at=model.created_at.astimezone(UTC),
+        cancelled_at=model.cancelled_at.astimezone(UTC) if model.cancelled_at else None,
+        cancel_reason=model.cancel_reason,
     )
 
 
@@ -136,6 +167,7 @@ def _to_payment(model: PaymentModel) -> Payment:
         cancelled_at=model.cancelled_at.astimezone(UTC) if model.cancelled_at else None,
         cancel_reason=model.cancel_reason,
         created_at=model.created_at.astimezone(UTC),
+        request_id=model.request_id,
     )
 
 
@@ -156,6 +188,23 @@ def _violated_constraint(error: IntegrityError) -> str | None:
     return getattr(diagnostics, "constraint_name", None)
 
 
+def _match_clauses(match: OrderMatch) -> list[ColumnElement[bool]]:
+    """The SQL form of `OrderMatch.matches`: an order that passes one of these is found."""
+    clauses: list[ColumnElement[bool]] = [false()]
+    if match.folio_number is not None:
+        clauses.append(ServiceOrderModel.folio_number == match.folio_number)
+    kept = ServiceOrderModel.closed_snapshot
+    if match.customer_ids:
+        clauses.append(and_(kept.is_(None), ServiceOrderModel.customer_id.in_(match.customer_ids)))
+    if match.vehicle_ids:
+        clauses.append(and_(kept.is_(None), ServiceOrderModel.vehicle_id.in_(match.vehicle_ids)))
+    if match.name is not None:
+        clauses.append(kept["customer", "name"].as_string().icontains(match.name, autoescape=True))
+    if match.plates is not None:
+        clauses.append(kept["vehicle", "plates"].as_string().contains(match.plates, autoescape=True))
+    return clauses
+
+
 def _conditions(query: OrderQuery) -> list[ColumnElement[bool]]:
     """The SQL form of `OrderQuery.accepts`."""
     conditions: list[ColumnElement[bool]] = []
@@ -166,14 +215,7 @@ def _conditions(query: OrderQuery) -> list[ColumnElement[bool]]:
     if query.vehicle_id is not None:
         conditions.append(ServiceOrderModel.vehicle_id == query.vehicle_id)
     if query.match is not None:
-        clauses: list[ColumnElement[bool]] = [false()]
-        if query.match.folio_number is not None:
-            clauses.append(ServiceOrderModel.folio_number == query.match.folio_number)
-        if query.match.customer_ids:
-            clauses.append(ServiceOrderModel.customer_id.in_(query.match.customer_ids))
-        if query.match.vehicle_ids:
-            clauses.append(ServiceOrderModel.vehicle_id.in_(query.match.vehicle_ids))
-        conditions.append(or_(*clauses))
+        conditions.append(or_(*_match_clauses(query.match)))
     return conditions
 
 
@@ -211,6 +253,7 @@ class SqlAlchemyOrderRepository:
                 notes=order.notes,
                 payment_method=order.payment_method.value if order.payment_method else None,
                 created_at=order.created_at,
+                closed_snapshot=_to_snapshot(order.closed_with),
             )
         )
         try:
@@ -223,6 +266,7 @@ class SqlAlchemyOrderRepository:
     def update(self, order: ServiceOrder) -> None:
         model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order.id))
         assert model is not None, "update() is called for an order that was just read"
+        model.received_at = order.received_at
         model.promised_at = order.promised_at
         model.odometer_km = order.odometer_km
         model.fuel_level = order.fuel_level.value if order.fuel_level else None
@@ -238,6 +282,7 @@ class SqlAlchemyOrderRepository:
         assert model is not None, "update_status() is called for an order that was just read"
         model.status = order.status.value
         model.delivered_at = order.delivered_at
+        model.closed_snapshot = _to_snapshot(order.closed_with)
         self._session.flush()
 
     def save_tracking_link(self, order: ServiceOrder) -> None:
@@ -258,6 +303,10 @@ class SqlAlchemyOrderRepository:
     def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
         model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order_id).with_for_update())
         return _to_order(model) if model else None
+
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        is_open = ServiceOrderModel.status.not_in([status.value for status in CLOSED_STATUSES])
+        return bool(self._session.scalar(select(exists().where(ServiceOrderModel.vehicle_id == vehicle_id, is_open))))
 
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         conditions = _conditions(query)
@@ -290,6 +339,13 @@ class SqlAlchemyOrderRepository:
             )
         )
         self._session.flush()
+
+    def redate_reception_step(self, order: ServiceOrder) -> None:
+        self._session.execute(
+            update(OrderStatusHistoryModel)
+            .where(OrderStatusHistoryModel.order_id == order.id, OrderStatusHistoryModel.from_status.is_(None))
+            .values(changed_at=order.received_at)
+        )
 
     def status_history(self, order_id: UUID) -> list[StatusChange]:
         statement = (
@@ -421,6 +477,10 @@ class SqlAlchemyOrderRepository:
         model.cancel_reason = item.cancel_reason
         self._session.flush()
 
+    def _notification_row(self, notification_id: UUID) -> OrderNotificationModel | None:
+        statement = select(OrderNotificationModel).where(OrderNotificationModel.id == notification_id)
+        return self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+
     def notifications(self, order_id: UUID) -> list[OrderNotification]:
         statement = (
             select(OrderNotificationModel)
@@ -434,6 +494,10 @@ class SqlAlchemyOrderRepository:
         statement = select(func.count()).select_from(OrderNotificationModel)
         return self._session.scalar(statement.where(OrderNotificationModel.order_id == order_id)) or 0
 
+    def get_notification(self, order_id: UUID, notification_id: UUID) -> OrderNotification | None:
+        model = self._notification_row(notification_id)
+        return _to_notification(model) if model is not None and model.order_id == order_id else None
+
     def add_notification(self, notification: OrderNotification) -> None:
         self._session.add(
             OrderNotificationModel(
@@ -443,9 +507,18 @@ class SqlAlchemyOrderRepository:
                 phone=notification.phone,
                 notified_at=notification.notified_at,
                 notified_by=notification.notified_by,
+                cancelled_at=notification.cancelled_at,
+                cancel_reason=notification.cancel_reason,
                 created_at=notification.created_at,
             )
         )
+        self._session.flush()
+
+    def update_notification(self, notification: OrderNotification) -> None:
+        model = self._notification_row(notification.id)
+        assert model is not None, "update_notification() is called for a notice that was just read"
+        model.cancelled_at = notification.cancelled_at
+        model.cancel_reason = notification.cancel_reason
         self._session.flush()
 
     def _payment_row(self, payment_id: UUID) -> PaymentModel | None:
@@ -469,6 +542,11 @@ class SqlAlchemyOrderRepository:
         model = self._payment_row(payment_id)
         return _to_payment(model) if model is not None and model.order_id == order_id else None
 
+    def find_payment_by_request(self, request_id: UUID) -> Payment | None:
+        statement = select(PaymentModel).where(PaymentModel.request_id == request_id)
+        model = self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+        return _to_payment(model) if model else None
+
     def add_payment(self, payment: Payment) -> None:
         self._session.add(
             PaymentModel(
@@ -481,9 +559,16 @@ class SqlAlchemyOrderRepository:
                 cancelled_at=payment.cancelled_at,
                 cancel_reason=payment.cancel_reason,
                 created_at=payment.created_at,
+                request_id=payment.request_id,
             )
         )
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as error:
+            # The same request on two orders at once: their locks are different, so only the index sees it.
+            if _violated_constraint(error) == _PAYMENT_REQUEST_CONSTRAINT:
+                raise PaymentRequestReusedError from error
+            raise
 
     def update_payment(self, payment: Payment) -> None:
         model = self._payment_row(payment.id)

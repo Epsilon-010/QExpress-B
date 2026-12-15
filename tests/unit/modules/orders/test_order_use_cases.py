@@ -26,10 +26,12 @@ from app.modules.orders.domain.errors import (
     OrderNotFoundError,
     PromisedBeforeReceptionError,
     UnknownInventoryConceptError,
+    VehicleAlreadyReceivedError,
     VehicleOfAnotherCustomerError,
 )
 from app.modules.orders.domain.inventory import InventoryAnswer, InventoryConcept, Section, ValueType
-from app.modules.orders.domain.order import FuelLevel, OrderStatus, ServiceOrder
+from app.modules.orders.domain.order import CLOSED_STATUSES, FuelLevel, OrderStatus, ServiceOrder
+from app.modules.orders.domain.parties import CustomerRecord, VehicleRecord
 from app.modules.users.application.use_cases import UserLookup
 from app.modules.users.domain.user import Role, User
 from app.modules.vehicles.application.use_cases import VehicleLookup
@@ -140,8 +142,14 @@ class World:
             public_url=PUBLIC_URL,
         )
 
+    def free_vehicle(self) -> Vehicle:
+        """The vehicle of the customer, or one like it while that one has an open order."""
+        if not self.orders.has_open_order(self.vehicle.id):
+            return self.vehicle
+        return self.new_vehicle(self.customer.id, plates=self.vehicle.plates)
+
     def create(self, **overrides: object) -> OrderDetail:
-        values: dict[str, object] = {"customer_id": self.customer.id, "vehicle_id": self.vehicle.id} | overrides
+        values: dict[str, object] = {"customer_id": self.customer.id, "vehicle_id": self.free_vehicle().id} | overrides
         command = CreateOrderCommand(**values)  # type: ignore[arg-type]  # test helper forwards known fields
         return CreateOrder(
             self.uow,
@@ -238,7 +246,9 @@ def test_receiving_a_vehicle_creates_the_order_its_timeline_and_its_audit_entry_
     assert entry.changes["folio_number"] == {"before": None, "after": 1}
     assert entry.changes["fuel_level"] == {"before": None, "after": "1/2"}
 
-    assert (detail.customer, detail.vehicle, detail.advisor_name) == (world.customer, world.vehicle, "Staff 1")
+    assert detail.customer == CustomerRecord.of(world.customer)
+    assert detail.vehicle == VehicleRecord.of(world.vehicle)
+    assert detail.advisor_name == "Staff 1"
     assert detail.inventory == []
     assert [(step.change, step.changed_by_name) for step in detail.history] == [(change, "Staff 1")]
 
@@ -299,12 +309,30 @@ def test_an_order_needs_an_existing_customer_and_an_existing_vehicle_of_that_cus
         world.create(vehicle_id=uuid4())
     with pytest.raises(VehicleOfAnotherCustomerError, match="The vehicle does not belong to that customer"):
         world.create(vehicle_id=foreign.id)
+    # The owner is read with the vehicle locked, so that it cannot change before the order is stored.
+    assert world.vehicles.locked[-1] == foreign.id
 
     assert world.orders.rows == {}
     assert world.orders.history == []
     assert world.orders.folio_requests == 0
     assert world.log.entries == []
     assert world.uow.commits == 0
+
+
+def test_a_vehicle_has_one_open_order_at_a_time() -> None:
+    world = World()
+    order = world.stored(vehicle_id=world.vehicle.id)
+
+    for status in OrderStatus:
+        world.with_status(order, status)
+        if status in CLOSED_STATUSES:
+            continue
+        with pytest.raises(VehicleAlreadyReceivedError, match="That vehicle already has an open order"):
+            world.create(vehicle_id=world.vehicle.id)
+    assert world.orders.rows == {order.id: replace(order, status=OrderStatus.CANCELLED)}
+    assert (world.orders.folio_requests, world.uow.commits) == (1, 0)
+
+    assert world.create(vehicle_id=world.vehicle.id).order.folio_number == 2
 
 
 @pytest.mark.parametrize(
@@ -346,7 +374,7 @@ def test_an_order_with_an_invalid_field_is_not_created(overrides: dict[str, obje
     "overrides",
     [
         {"promised_at": datetime(2026, 12, 14, 8, 59, tzinfo=UTC)},
-        {"received_at": datetime(2026, 12, 20, tzinfo=UTC), "promised_at": datetime(2026, 12, 19, tzinfo=UTC)},
+        {"received_at": datetime(2026, 12, 10, tzinfo=UTC), "promised_at": datetime(2026, 12, 9, tzinfo=UTC)},
     ],
     ids=["before now", "before the given reception"],
 )
@@ -580,8 +608,8 @@ def test_an_order_is_read_with_its_customer_vehicle_advisor_inventory_and_timeli
 
     assert (detail.order, detail.customer, detail.vehicle, detail.advisor_name) == (
         order,
-        world.customer,
-        world.vehicle,
+        CustomerRecord.of(world.customer),
+        VehicleRecord.of(world.vehicle),
         "Staff 1",
     )
     assert detail.inventory == world.orders.inventories[order.id]
@@ -605,8 +633,8 @@ def test_orders_are_listed_newest_first_in_pages_with_their_customer_and_vehicle
     page = listing(q=None, status=None, customer_id=None, vehicle_id=None, limit=2, offset=1)
 
     assert [(s.order.id, s.customer, s.vehicle) for s in page.items] == [
-        (middle.id, second_customer, truck),
-        (oldest.id, world.customer, world.vehicle),
+        (middle.id, CustomerRecord.of(second_customer), VehicleRecord.of(truck)),
+        (oldest.id, CustomerRecord.of(world.customer), VehicleRecord.of(world.vehicle)),
     ]
     assert page.total == 3
     assert world.list() == ([newest.folio_number, middle.folio_number, oldest.folio_number], 3)

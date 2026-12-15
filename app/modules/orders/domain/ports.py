@@ -30,7 +30,7 @@ class OrderRepository(Protocol):
         """Save the reception fields of an existing order."""
 
     def update_status(self, order: ServiceOrder) -> None:
-        """Save the status of an existing order and the date it was delivered."""
+        """Save the status of an existing order, the date it was delivered and what it keeps once closed."""
 
     def save_tracking_link(self, order: ServiceOrder) -> None:
         """Save the link of an existing order in place of the one it had."""
@@ -43,6 +43,9 @@ class OrderRepository(Protocol):
     def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
         """Read the order and lock its row until the transaction ends."""
 
+    def has_open_order(self, vehicle_id: UUID) -> bool:
+        """Whether the vehicle has an order that is neither delivered nor cancelled."""
+
     def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
         """One page of the matching orders, the most recently received first; `total` counts every match."""
 
@@ -50,6 +53,9 @@ class OrderRepository(Protocol):
         """The folio of the orders that exist among those ids."""
 
     def add_status_change(self, change: StatusChange) -> None: ...
+
+    def redate_reception_step(self, order: ServiceOrder) -> None:
+        """Date the first step of the timeline of an existing order with its reception."""
 
     def status_history(self, order_id: UUID) -> list[StatusChange]:
         """The timeline of the order, oldest first."""
@@ -90,11 +96,18 @@ class OrderRepository(Protocol):
         """Save what can change in an existing work item; its order and its position stay."""
 
     def notifications(self, order_id: UUID) -> list[OrderNotification]:
-        """The notices given to the customer of the order, oldest first."""
+        """The notices given to the customer of the order, cancelled ones included, oldest first."""
 
-    def count_notifications(self, order_id: UUID) -> int: ...
+    def count_notifications(self, order_id: UUID) -> int:
+        """How many notices the order has, cancelled ones included."""
+
+    def get_notification(self, order_id: UUID, notification_id: UUID) -> OrderNotification | None:
+        """The notice, only when it belongs to that order."""
 
     def add_notification(self, notification: OrderNotification) -> None: ...
+
+    def update_notification(self, notification: OrderNotification) -> None:
+        """Save the cancellation of an existing notice; nothing else of it changes."""
 
     def payments(self, order_id: UUID) -> list[Payment]:
         """The payments of the order, cancelled ones included, oldest first."""
@@ -105,7 +118,11 @@ class OrderRepository(Protocol):
     def get_payment(self, order_id: UUID, payment_id: UUID) -> Payment | None:
         """The payment, only when it belongs to that order."""
 
-    def add_payment(self, payment: Payment) -> None: ...
+    def find_payment_by_request(self, request_id: UUID) -> Payment | None:
+        """The payment that request made, whatever its order."""
+
+    def add_payment(self, payment: Payment) -> None:
+        """Insert the payment. Raises `PaymentRequestReusedError` when another one has its request id."""
 
     def update_payment(self, payment: Payment) -> None:
         """Save the cancellation of an existing payment; nothing else of it changes."""
@@ -133,7 +150,8 @@ class CustomerDirectory(Protocol):
 class VehicleDirectory(Protocol):
     """What the orders module needs from the vehicles module."""
 
-    def find(self, vehicle_id: UUID) -> Vehicle | None: ...
+    def find_for_update(self, vehicle_id: UUID) -> Vehicle | None:
+        """The vehicle, locked until the transaction ends."""
 
     def find_many(self, vehicle_ids: Collection[UUID]) -> list[Vehicle]: ...
 

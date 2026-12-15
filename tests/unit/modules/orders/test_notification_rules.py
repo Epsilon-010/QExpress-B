@@ -167,5 +167,7 @@ def test_the_audit_snapshot_of_a_notice_holds_what_was_recorded() -> None:
         "phone": "555 000 1111",
         "notified_at": "2026-12-15T10:00:00+00:00",
         "notified_by": str(user_id),
+        "cancelled_at": None,
+        "cancel_reason": None,
     }
     assert replace(notice, channel=NotificationChannel.MESSAGE).audit_snapshot()["channel"] == "message"

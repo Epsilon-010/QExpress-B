@@ -1,6 +1,7 @@
 """What the orders module offers to the public tracking page."""
 
-from app.modules.orders.domain.ports import OrderRepository, VehicleDirectory
+from app.modules.orders.application.parties import PartiesLookup
+from app.modules.orders.domain.ports import CustomerDirectory, OrderRepository, VehicleDirectory
 from app.modules.orders.domain.tracked_order import (
     TrackedDamage,
     TrackedOrder,
@@ -14,15 +15,15 @@ from app.modules.orders.domain.tracking import is_tracking_token
 class TrackedOrderLookup:
     """Finds the order of a private link and keeps only what its holder may see."""
 
-    def __init__(self, orders: OrderRepository, vehicles: VehicleDirectory) -> None:
+    def __init__(self, orders: OrderRepository, customers: CustomerDirectory, vehicles: VehicleDirectory) -> None:
         self._orders = orders
-        self._vehicles = vehicles
+        self._parties = PartiesLookup(customers, vehicles)
 
     def find(self, token: str) -> TrackedOrder | None:
         order = self._orders.find_by_tracking_token(token) if is_tracking_token(token) else None
         if order is None:
             return None
-        [vehicle] = self._vehicles.find_many([order.vehicle_id])
+        vehicle = self._parties.of(order).vehicle
         return TrackedOrder(
             folio_number=order.folio_number,
             status=order.status,

@@ -15,6 +15,7 @@ from app.modules.orders.domain.errors import (
     InvalidUnitPriceError,
     InvalidWorkDescriptionError,
     TooManyWorkItemsError,
+    UnfinishedWorkError,
     WorkItemClosedError,
     WorkStatusChangeNotAllowedError,
 )
@@ -47,13 +48,15 @@ class WorkStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
-# Work moves forward only; what is finished or cancelled stays that way.
+# Work moves forward, except that finished work can be taken up again. What is cancelled stays that way.
 _NEXT_STATUSES: dict[WorkStatus, frozenset[WorkStatus]] = {
     WorkStatus.PENDING: frozenset({WorkStatus.IN_PROGRESS, WorkStatus.DONE, WorkStatus.CANCELLED}),
     WorkStatus.IN_PROGRESS: frozenset({WorkStatus.DONE, WorkStatus.CANCELLED}),
-    WorkStatus.DONE: frozenset(),
+    WorkStatus.DONE: frozenset({WorkStatus.IN_PROGRESS, WorkStatus.CANCELLED}),
     WorkStatus.CANCELLED: frozenset(),
 }
+# What was agreed on finished work does not change under it: it is reopened first.
+_EDITABLE_STATUSES = frozenset({WorkStatus.PENDING, WorkStatus.IN_PROGRESS})
 
 
 def normalize_work_description(raw: str) -> str:
@@ -106,7 +109,7 @@ class WorkItem:
         return self.quantity * self.unit_price_cents
 
     def ensure_editable(self) -> None:
-        if not _NEXT_STATUSES[self.status]:
+        if self.status not in _EDITABLE_STATUSES:
             raise WorkItemClosedError
 
     def moved_to(self, status: WorkStatus, reason: str | None) -> Self:
@@ -133,6 +136,12 @@ class WorkItem:
             "position": self.position,
             "cancel_reason": self.cancel_reason,
         }
+
+
+def ensure_work_is_over(items: Iterable[WorkItem]) -> None:
+    """A vehicle leaves with every item of its work either done or cancelled."""
+    if any(item.status in {WorkStatus.PENDING, WorkStatus.IN_PROGRESS} for item in items):
+        raise UnfinishedWorkError
 
 
 @dataclass(frozen=True)
