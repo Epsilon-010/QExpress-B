@@ -48,6 +48,33 @@ list, create, read and update routes and no delete: a worker is deactivated with
   to one vehicle only (409 otherwise); customers may share name and phone.
 - Every create and update writes its audit entry in the same transaction.
 
+## Service orders
+
+`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Nothing is deleted.
+
+- `POST /orders` receives a vehicle: `customer_id` and `vehicle_id` are required and the vehicle has to
+  belong to that customer (409 otherwise; 404 when either does not exist). The caller becomes the
+  advisor, the status starts as `received` and the first step of the timeline is written with it.
+  `received_at` is now when missing. Dates carry their time zone and are stored in UTC.
+- The folio (`folio_number`) is the next integer, assigned while creating: creations wait for each
+  other on a transaction lock, and the unique index refuses a repeated number with a 409.
+- `fuel_level` is one of `"1/4"`, `"1/2"`, `"3/4"`, `"1/1"`, stored as that text. `odometer_km` is an
+  integer from 0 to 9,999,999. `promised_at` cannot be before `received_at` (409).
+- `PATCH /orders/{id}` changes `promised_at`, `odometer_km`, `fuel_level`, `tower`, `color_tag`,
+  `notify_phone` and `notes`, with the same convention as the catalogs (an empty string clears the
+  fuel level and the text fields). Status, customer, vehicle and folio are not editable there, and a
+  delivered or cancelled order answers 409.
+- `GET /inventory-concepts` lists the yes/no inventory of the paper form. The catalog is filled by
+  the migrations and mirrored in `app/modules/orders/domain/inventory_catalog.py`; it has no screen.
+- `PUT /orders/{id}/inventory` takes `{"items": [{"concept_id", "present", "note"}]}` and replaces
+  the whole inventory of the order. A yes/no concept needs `present`; a text concept carries its
+  value in `note`. Unknown, retired or repeated concepts are refused with a 422.
+- `GET /orders` is paged like the catalogs and newest first; it takes `q` (folio number, part of
+  the customer's name or of the plates), `status`, `customer_id` and `vehicle_id`. `GET /orders/{id}`
+  adds the customer and vehicle summaries, the advisor's name, the inventory and the timeline.
+- Every create, update and inventory replacement writes its audit entry, with the order id, in the
+  same transaction.
+
 ## Commands
 
 | Task | Command |
