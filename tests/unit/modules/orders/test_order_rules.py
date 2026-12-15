@@ -54,6 +54,7 @@ def _order(**overrides: object) -> ServiceOrder:
         "color_tag": None,
         "notify_phone": None,
         "notes": None,
+        "payment_method": None,
         "created_at": RECEIVED,
     } | overrides
     return ServiceOrder(**values)  # type: ignore[arg-type]  # test helper forwards known fields
@@ -185,6 +186,7 @@ def test_the_audit_snapshot_lists_the_reception_fields_as_json_values() -> None:
         "color_tag": "blue",
         "notify_phone": "5551234567",
         "notes": "noisy brakes",
+        "payment_method": None,
     }
     assert _order().audit_snapshot()["promised_at"] is None
 

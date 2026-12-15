@@ -133,6 +133,7 @@ class World:
             VehicleLookup(self.vehicles),
             UserLookup(self.users),
             WorkerLookup(self.workers),
+            self.clock,
         )
 
     def create(self, **overrides: object) -> OrderDetail:

@@ -64,7 +64,7 @@ def normalize_cancel_reason(raw: str) -> str:
     return required_text(raw, MAX_CANCEL_REASON_LENGTH, InvalidCancelReasonError)
 
 
-def _whole_number(value: int, lowest: int, highest: int, error: type[InvalidValueError]) -> int:
+def whole_number(value: int, lowest: int, highest: int, error: type[InvalidValueError]) -> int:
     # `True` is an `int` in Python and `10.0 == 10`: only a real whole number is taken.
     if type(value) is not int or not lowest <= value <= highest:
         raise error
@@ -72,11 +72,11 @@ def _whole_number(value: int, lowest: int, highest: int, error: type[InvalidValu
 
 
 def normalize_quantity(value: int) -> int:
-    return _whole_number(value, 1, MAX_QUANTITY, InvalidQuantityError)
+    return whole_number(value, 1, MAX_QUANTITY, InvalidQuantityError)
 
 
 def normalize_unit_price(cents: int) -> int:
-    return _whole_number(cents, 0, MAX_UNIT_PRICE_CENTS, InvalidUnitPriceError)
+    return whole_number(cents, 0, MAX_UNIT_PRICE_CENTS, InvalidUnitPriceError)
 
 
 def ensure_room_for_another_work_item(held: int) -> None:

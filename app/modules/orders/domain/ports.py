@@ -5,7 +5,9 @@ from uuid import UUID
 from app.modules.customers.domain.customer import Customer
 from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
+from app.modules.orders.domain.notification import OrderNotification
 from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
+from app.modules.orders.domain.payment import Payment
 from app.modules.orders.domain.work import WorkItem
 from app.modules.users.domain.user import User
 from app.modules.vehicles.domain.vehicle import Vehicle
@@ -26,6 +28,9 @@ class OrderRepository(Protocol):
 
     def update(self, order: ServiceOrder) -> None:
         """Save the reception fields of an existing order."""
+
+    def update_status(self, order: ServiceOrder) -> None:
+        """Save the status of an existing order and the date it was delivered."""
 
     def get(self, order_id: UUID) -> ServiceOrder | None: ...
 
@@ -75,6 +80,27 @@ class OrderRepository(Protocol):
     def update_work_item(self, item: WorkItem) -> None:
         """Save what can change in an existing work item; its order and its position stay."""
 
+    def notifications(self, order_id: UUID) -> list[OrderNotification]:
+        """The notices given to the customer of the order, oldest first."""
+
+    def count_notifications(self, order_id: UUID) -> int: ...
+
+    def add_notification(self, notification: OrderNotification) -> None: ...
+
+    def payments(self, order_id: UUID) -> list[Payment]:
+        """The payments of the order, cancelled ones included, oldest first."""
+
+    def count_payments(self, order_id: UUID) -> int:
+        """How many payments the order has, cancelled ones included."""
+
+    def get_payment(self, order_id: UUID, payment_id: UUID) -> Payment | None:
+        """The payment, only when it belongs to that order."""
+
+    def add_payment(self, payment: Payment) -> None: ...
+
+    def update_payment(self, payment: Payment) -> None:
+        """Save the cancellation of an existing payment; nothing else of it changes."""
+
 
 class InventoryCatalog(Protocol):
     def list_active(self) -> list[InventoryConcept]:
@@ -103,7 +129,7 @@ class VehicleDirectory(Protocol):
 
 
 class UserDirectory(Protocol):
-    """What the orders module needs from the users module: who the advisor is."""
+    """What the orders module needs from the users module: the name of whoever acted on an order."""
 
     def find_by_id(self, user_id: UUID) -> User | None: ...
 

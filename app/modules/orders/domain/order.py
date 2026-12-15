@@ -1,30 +1,37 @@
 """The service order: the reception of a vehicle, as the paper form records it."""
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import datetime
 from enum import StrEnum
 from typing import Self
 from uuid import UUID
 
 from app.modules.orders.domain.errors import (
+    CancelReasonRequiredError,
     InvalidColorTagError,
     InvalidFuelLevelError,
     InvalidNotesError,
     InvalidOdometerError,
     InvalidPromisedDateError,
     InvalidReceptionDateError,
+    InvalidStatusNoteError,
     InvalidTowerError,
+    NoticeBeforeFinishedError,
+    OrderCancelledError,
     OrderClosedError,
+    OrderStatusChangeNotAllowedError,
     PromisedBeforeReceptionError,
 )
-from app.shared.domain.errors import InvalidValueError
-from app.shared.domain.text import optional_text
+from app.modules.orders.domain.moments import in_utc, iso
+from app.modules.orders.domain.payment import PaymentMethod
+from app.shared.domain.text import optional_text, required_text
 
 # Seven digits cover any real odometer and fit the database's integer.
 MAX_ODOMETER_KM = 9_999_999
 MAX_TOWER_LENGTH = 20
 MAX_COLOR_TAG_LENGTH = 20
 MAX_NOTES_LENGTH = 2000
+MAX_STATUS_NOTE_LENGTH = 300
 # The folio is a 32-bit integer in the database.
 MAX_FOLIO_NUMBER = 2**31 - 1
 
@@ -43,6 +50,29 @@ class OrderStatus(StrEnum):
 
 
 CLOSED_STATUSES = frozenset({OrderStatus.DELIVERED, OrderStatus.CANCELLED})
+# While the vehicle is being worked on the order goes forward or back between these as the staff says.
+_WORKSHOP_STATUSES = frozenset(
+    {
+        OrderStatus.RECEIVED,
+        OrderStatus.DIAGNOSING,
+        OrderStatus.AWAITING_APPROVAL,
+        OrderStatus.IN_PROGRESS,
+        OrderStatus.FINISHED,
+    }
+)
+# The work is over: the customer can be told and the vehicle handed back.
+_READY_STATUSES = frozenset({OrderStatus.FINISHED, OrderStatus.NOTIFIED})
+
+
+def _can_move(current: OrderStatus, target: OrderStatus) -> bool:
+    """`notified` is never asked for: an order gets there when a notice is recorded."""
+    if current in CLOSED_STATUSES or target is current:
+        return False
+    if target is OrderStatus.CANCELLED:
+        return True
+    if target is OrderStatus.DELIVERED:
+        return current in _READY_STATUSES
+    return current in _WORKSHOP_STATUSES and target in _WORKSHOP_STATUSES
 
 
 class FuelLevel(StrEnum):
@@ -54,22 +84,12 @@ class FuelLevel(StrEnum):
     FULL = "1/1"
 
 
-def _in_utc(moment: datetime, error: type[InvalidValueError]) -> datetime:
-    """The same moment in UTC; a date without time zone, or one UTC cannot express, raises `error`."""
-    if moment.utcoffset() is None:
-        raise error
-    try:
-        return moment.astimezone(UTC)
-    except OverflowError:
-        raise error from None
-
-
 def normalize_received_at(moment: datetime) -> datetime:
-    return _in_utc(moment, InvalidReceptionDateError)
+    return in_utc(moment, InvalidReceptionDateError)
 
 
 def normalize_promised_at(moment: datetime, received_at: datetime) -> datetime:
-    promised = _in_utc(moment, InvalidPromisedDateError)
+    promised = in_utc(moment, InvalidPromisedDateError)
     if promised < received_at:
         raise PromisedBeforeReceptionError
     return promised
@@ -104,13 +124,18 @@ def normalize_notes(raw: str) -> str | None:
     return optional_text(raw, MAX_NOTES_LENGTH, InvalidNotesError)
 
 
-def _iso(moment: datetime | None) -> str | None:
-    return None if moment is None else moment.isoformat()
+def status_note(status: OrderStatus, note: str | None) -> str | None:
+    """The note of a step of the timeline. Any move may carry one; a cancellation needs it: it is the reason."""
+    if note is None:
+        if status is OrderStatus.CANCELLED:
+            raise CancelReasonRequiredError
+        return None
+    return required_text(note, MAX_STATUS_NOTE_LENGTH, InvalidStatusNoteError)
 
 
 @dataclass(frozen=True)
 class ServiceOrder:
-    """The payment method and the tracking link are columns of the same row that later slices fill."""
+    """The tracking link is a column of the same row that a later slice fills."""
 
     id: UUID
     folio_number: int
@@ -127,11 +152,29 @@ class ServiceOrder:
     color_tag: str | None
     notify_phone: str | None
     notes: str | None
+    payment_method: PaymentMethod | None
     created_at: datetime
 
     def ensure_editable(self) -> None:
         if self.status in CLOSED_STATUSES:
             raise OrderClosedError
+
+    def ensure_takes_payments(self) -> None:
+        """A delivered order still takes what is owed; a cancelled one takes nothing."""
+        if self.status is OrderStatus.CANCELLED:
+            raise OrderCancelledError
+
+    def moved_to(self, status: OrderStatus, now: datetime) -> Self:
+        """The order in its new status. Delivering it dates the delivery."""
+        if not _can_move(self.status, status):
+            raise OrderStatusChangeNotAllowedError
+        return replace(self, status=status, delivered_at=now if status is OrderStatus.DELIVERED else self.delivered_at)
+
+    def notified(self) -> Self:
+        """The order once the customer was told: a finished one becomes notified, a notified one stays."""
+        if self.status not in _READY_STATUSES:
+            raise NoticeBeforeFinishedError
+        return replace(self, status=OrderStatus.NOTIFIED)
 
     def audit_snapshot(self) -> dict[str, object]:
         """Fields the audit trail compares."""
@@ -141,15 +184,16 @@ class ServiceOrder:
             "vehicle_id": str(self.vehicle_id),
             "advisor_id": str(self.advisor_id),
             "status": self.status.value,
-            "received_at": _iso(self.received_at),
-            "promised_at": _iso(self.promised_at),
-            "delivered_at": _iso(self.delivered_at),
+            "received_at": iso(self.received_at),
+            "promised_at": iso(self.promised_at),
+            "delivered_at": iso(self.delivered_at),
             "odometer_km": self.odometer_km,
             "fuel_level": None if self.fuel_level is None else self.fuel_level.value,
             "tower": self.tower,
             "color_tag": self.color_tag,
             "notify_phone": self.notify_phone,
             "notes": self.notes,
+            "payment_method": None if self.payment_method is None else self.payment_method.value,
         }
 
 

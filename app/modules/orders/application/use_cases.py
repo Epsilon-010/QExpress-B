@@ -1,4 +1,5 @@
-"""Use cases of the service order: reception, inventory, damage diagram and requested work.
+"""Use cases of the service order: reception, inventory, damage diagram, requested work, status,
+notices to the customer and payments.
 
 Admin and staff reach all of them.
 """
@@ -24,6 +25,7 @@ from app.modules.orders.domain.damage import (
 from app.modules.orders.domain.errors import (
     DamageMarkNotFoundError,
     OrderNotFoundError,
+    PaymentNotFoundError,
     VehicleOfAnotherCustomerError,
     WorkItemNotFoundError,
 )
@@ -34,6 +36,16 @@ from app.modules.orders.domain.inventory import (
     InventoryItem,
     build_inventory,
     inventory_snapshot,
+)
+from app.modules.orders.domain.notification import (
+    NOTIFICATION_AUDIT_ENTITY,
+    NotificationChannel,
+    OrderNotification,
+    StorageCharge,
+    ensure_room_for_another_notice,
+    normalize_notified_at,
+    storage_charge,
+    storage_end,
 )
 from app.modules.orders.domain.order import (
     AUDIT_ENTITY,
@@ -50,6 +62,17 @@ from app.modules.orders.domain.order import (
     normalize_promised_at,
     normalize_received_at,
     normalize_tower,
+    status_note,
+)
+from app.modules.orders.domain.payment import (
+    PAYMENT_AUDIT_ENTITY,
+    Balance,
+    Payment,
+    PaymentMethod,
+    ensure_room_for_another_payment,
+    normalize_amount,
+    normalize_paid_at,
+    normalize_payment_method,
 )
 from app.modules.orders.domain.ports import (
     CustomerDirectory,
@@ -76,7 +99,7 @@ from app.shared.application.fields import changed, given
 from app.shared.application.unit_of_work import UnitOfWork
 from app.shared.domain.clock import Clock, utc_now
 from app.shared.domain.pagination import Page
-from app.shared.domain.phone import normalize_optional_phone
+from app.shared.domain.phone import normalize_optional_phone, normalize_phone
 
 
 @dataclass(frozen=True)
@@ -93,11 +116,12 @@ class CreateOrderCommand:
     color_tag: str | None = None
     notify_phone: str | None = None
     notes: str | None = None
+    payment_method: str | None = None
 
 
 @dataclass(frozen=True)
 class UpdateOrderCommand:
-    """`None` leaves a field as it is; blank text clears the fuel level and the text fields."""
+    """`None` leaves a field as it is; blank text clears the fuel level, the payment method and the text fields."""
 
     promised_at: datetime | None = None
     odometer_km: int | None = None
@@ -106,6 +130,7 @@ class UpdateOrderCommand:
     color_tag: str | None = None
     notify_phone: str | None = None
     notes: str | None = None
+    payment_method: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +177,24 @@ class UpdateWorkItemCommand:
 
 
 @dataclass(frozen=True)
+class RecordNotificationCommand:
+    """The phone is the one of the order, or the customer's, when it is not given; the date is now."""
+
+    channel: NotificationChannel
+    phone: str | None = None
+    notified_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class AddPaymentCommand:
+    """The date is now when it is not given."""
+
+    method: PaymentMethod
+    amount_cents: int
+    paid_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class WorkLine:
     """A work item with the name of who does it."""
 
@@ -175,6 +218,18 @@ class TimelineStep:
 
 
 @dataclass(frozen=True)
+class NotificationLine:
+    notification: OrderNotification
+    notified_by_name: str
+
+
+@dataclass(frozen=True)
+class PaymentLine:
+    payment: Payment
+    received_by_name: str
+
+
+@dataclass(frozen=True)
 class OrderDetail:
     """An order with everything its screen shows."""
 
@@ -187,6 +242,10 @@ class OrderDetail:
     work_items: list[WorkLine]
     totals: WorkTotals
     history: list[TimelineStep]
+    notifications: list[NotificationLine]
+    storage: StorageCharge
+    payments: list[PaymentLine]
+    balance: Balance
 
 
 def _work_lines(workers: WorkerDirectory, items: Sequence[WorkItem]) -> list[WorkLine]:
@@ -197,21 +256,25 @@ def _work_lines(workers: WorkerDirectory, items: Sequence[WorkItem]) -> list[Wor
 
 
 class OrderDetails:
-    """Completes an order with its customer, vehicle, advisor, inventory, damage marks, work and timeline."""
+    """Completes an order with its customer, vehicle, advisor, inventory, damage marks, work, timeline,
+    notices, payments and what is owed. The storage of a vehicle still in the workshop counts up to now.
+    """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, PLR0917 - one collaborator per thing an order shows
         self,
         orders: OrderRepository,
         customers: CustomerDirectory,
         vehicles: VehicleDirectory,
         users: UserDirectory,
         workers: WorkerDirectory,
+        clock: Clock = utc_now,
     ) -> None:
         self._orders = orders
         self._customers = customers
         self._vehicles = vehicles
         self._users = users
         self._workers = workers
+        self._clock = clock
 
     def _user_name(self, user_id: UUID) -> str:
         user = self._users.find_by_id(user_id)
@@ -223,7 +286,19 @@ class OrderDetails:
         [vehicle] = self._vehicles.find_many([order.vehicle_id])
         history = self._orders.status_history(order.id)
         work = self._orders.work_items(order.id)
-        names = {user_id: self._user_name(user_id) for user_id in {order.advisor_id, *(c.changed_by for c in history)}}
+        notices = self._orders.notifications(order.id)
+        payments = self._orders.payments(order.id)
+        acted = {
+            order.advisor_id,
+            *(change.changed_by for change in history),
+            *(notice.notified_by for notice in notices),
+            *(payment.received_by for payment in payments),
+        }
+        names = {user_id: self._user_name(user_id) for user_id in acted}
+        totals = WorkTotals.of(work)
+        # The free days follow the first notice, whenever the later ones were given.
+        first_notice = min((notice.notified_at for notice in notices), default=None)
+        storage = storage_charge(first_notice, storage_end(order, history, self._clock()))
         return OrderDetail(
             order=order,
             customer=customer,
@@ -232,8 +307,12 @@ class OrderDetails:
             inventory=self._orders.inventory(order.id),
             damage_marks=self._orders.damage_marks(order.id),
             work_items=_work_lines(self._workers, work),
-            totals=WorkTotals.of(work),
+            totals=totals,
             history=[TimelineStep(change, names[change.changed_by]) for change in history],
+            notifications=[NotificationLine(notice, names[notice.notified_by]) for notice in notices],
+            storage=storage,
+            payments=[PaymentLine(payment, names[payment.received_by]) for payment in payments],
+            balance=Balance.of(totals.total_cents, storage.fee_cents, payments),
         )
 
 
@@ -284,6 +363,7 @@ class CreateOrder:
             color_tag=given(command.color_tag, normalize_color_tag),
             notify_phone=given(command.notify_phone, normalize_optional_phone),
             notes=given(command.notes, normalize_notes),
+            payment_method=given(command.payment_method, normalize_payment_method),
             created_at=now,
         )
         with self._uow:
@@ -362,15 +442,21 @@ class GetOrder:
         return self._details(order)
 
 
-def _open_order_for_update(orders: OrderRepository, order_id: UUID) -> ServiceOrder:
-    """The order, locked until the transaction ends, once it is known that it can still be edited.
+def _order_for_update(orders: OrderRepository, order_id: UUID) -> ServiceOrder:
+    """The order, locked until the transaction ends, whatever its status.
 
-    The lock makes two changes to the detail of one order (its inventory, its damage marks, its
-    work items) wait for each other.
+    The lock makes two changes to one order (its status, its notices, its payments and its detail)
+    wait for each other.
     """
     order = orders.get_for_update(order_id)
     if order is None:
         raise OrderNotFoundError
+    return order
+
+
+def _open_order_for_update(orders: OrderRepository, order_id: UUID) -> ServiceOrder:
+    """The order, locked until the transaction ends, once it is known that it can still be edited."""
+    order = _order_for_update(orders, order_id)
     order.ensure_editable()
     return order
 
@@ -399,6 +485,7 @@ class UpdateOrder:
                 color_tag=changed(command.color_tag, current.color_tag, normalize_color_tag),
                 notify_phone=changed(command.notify_phone, current.notify_phone, normalize_optional_phone),
                 notes=changed(command.notes, current.notes, normalize_notes),
+                payment_method=changed(command.payment_method, current.payment_method, normalize_payment_method),
             )
             if updated != current:
                 self._orders.update(updated)
@@ -688,6 +775,235 @@ class ChangeWorkItemStatus:
             self._uow.commit()
         [line] = _work_lines(self._workers, [moved])
         return line
+
+
+def _store_move(  # noqa: PLR0913 - keyword-only description of one step of the timeline
+    orders: OrderRepository,
+    audit: AuditTrail,
+    *,
+    actor_id: UUID,
+    current: ServiceOrder,
+    moved: ServiceOrder,
+    at: datetime,
+    note: str | None = None,
+) -> None:
+    """Save the new status of an order with its step of the timeline and its audit entry."""
+    orders.update_status(moved)
+    orders.add_status_change(
+        StatusChange(
+            id=uuid4(),
+            order_id=moved.id,
+            from_status=current.status,
+            to_status=moved.status,
+            changed_by=actor_id,
+            changed_at=at,
+            note=note,
+        )
+    )
+    audit.record(
+        actor_id=actor_id,
+        action=AuditAction.CANCEL if moved.status is OrderStatus.CANCELLED else AuditAction.STATUS_CHANGE,
+        entity_type=AUDIT_ENTITY,
+        entity_id=moved.id,
+        before=current.audit_snapshot(),
+        # The note lives in the timeline, not in the order; the trail keeps it next to the move.
+        after=moved.audit_snapshot() | {"note": note},
+        order_id=moved.id,
+    )
+
+
+class ChangeOrderStatus:
+    """Moves an order between the statuses of the workshop, delivers it or cancels it with a reason.
+
+    `notified` is not reached here: recording a notice takes a finished order there.
+    """
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._details = details
+        self._audit = audit
+        self._clock = clock
+
+    def __call__(self, actor_id: UUID, order_id: UUID, status: OrderStatus, note: str | None = None) -> OrderDetail:
+        with self._uow:
+            # Read under the lock: of two moves asked at the same time, the second sees the first.
+            current = _order_for_update(self._orders, order_id)
+            now = self._clock()
+            moved = current.moved_to(status, now)
+            _store_move(
+                self._orders,
+                self._audit,
+                actor_id=actor_id,
+                current=current,
+                moved=moved,
+                at=now,
+                note=status_note(status, note),
+            )
+            self._uow.commit()
+        return self._details(moved)
+
+
+class RecordNotification:
+    """Writes down that the customer was told the vehicle is ready. The first notice of a finished
+    order takes it to `notified` and starts the free days of storage.
+    """
+
+    def __init__(  # noqa: PLR0913, PLR0917 - one collaborator per thing a notice touches
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        customers: CustomerDirectory,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._customers = customers
+        self._details = details
+        self._audit = audit
+        self._clock = clock
+
+    def _phone(self, order: ServiceOrder, given_phone: str | None) -> str:
+        if given_phone is not None:
+            return normalize_phone(given_phone)
+        if order.notify_phone is not None:
+            return order.notify_phone
+        [customer] = self._customers.find_many([order.customer_id])
+        return customer.phone
+
+    def __call__(self, actor_id: UUID, order_id: UUID, command: RecordNotificationCommand) -> OrderDetail:
+        with self._uow:
+            current = _order_for_update(self._orders, order_id)
+            notified = current.notified()
+            now = self._clock()
+            notified_at = normalize_notified_at(command.notified_at or now, current.received_at, now)
+            # Counted under the lock: two notices recorded at the same time cannot both take the last place.
+            ensure_room_for_another_notice(self._orders.count_notifications(order_id))
+            notification = OrderNotification(
+                id=uuid4(),
+                order_id=order_id,
+                channel=command.channel,
+                phone=self._phone(current, command.phone),
+                notified_at=notified_at,
+                notified_by=actor_id,
+                created_at=now,
+            )
+            self._orders.add_notification(notification)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.CREATE,
+                entity_type=NOTIFICATION_AUDIT_ENTITY,
+                entity_id=notification.id,
+                after=notification.audit_snapshot(),
+                order_id=order_id,
+            )
+            if notified != current:
+                _store_move(self._orders, self._audit, actor_id=actor_id, current=current, moved=notified, at=now)
+            self._uow.commit()
+        return self._details(notified)
+
+
+def _payment_of(orders: OrderRepository, order_id: UUID, payment_id: UUID) -> Payment:
+    payment = orders.get_payment(order_id, payment_id)
+    if payment is None:
+        raise PaymentNotFoundError
+    return payment
+
+
+class AddPayment:
+    """Receives money for an order that is not cancelled, delivered ones included."""
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._details = details
+        self._audit = audit
+        self._clock = clock
+
+    def __call__(self, actor_id: UUID, order_id: UUID, command: AddPaymentCommand) -> OrderDetail:
+        amount_cents = normalize_amount(command.amount_cents)
+        with self._uow:
+            order = _order_for_update(self._orders, order_id)
+            order.ensure_takes_payments()
+            now = self._clock()
+            paid_at = normalize_paid_at(command.paid_at or now, now)
+            # Counted under the lock: two payments taken at the same time cannot both take the last place.
+            ensure_room_for_another_payment(self._orders.count_payments(order_id))
+            payment = Payment(
+                id=uuid4(),
+                order_id=order_id,
+                method=command.method,
+                amount_cents=amount_cents,
+                paid_at=paid_at,
+                received_by=actor_id,
+                cancelled_at=None,
+                cancel_reason=None,
+                created_at=now,
+            )
+            self._orders.add_payment(payment)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.CREATE,
+                entity_type=PAYMENT_AUDIT_ENTITY,
+                entity_id=payment.id,
+                after=payment.audit_snapshot(),
+                order_id=order_id,
+            )
+            self._uow.commit()
+        return self._details(order)
+
+
+class CancelPayment:
+    """Cancels a payment written down by mistake, in any status of its order. Nothing is deleted."""
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._details = details
+        self._audit = audit
+        self._clock = clock
+
+    def __call__(self, actor_id: UUID, order_id: UUID, payment_id: UUID, reason: str) -> OrderDetail:
+        with self._uow:
+            # Read under the lock: of two cancellations asked at the same time, the second sees the first.
+            order = _order_for_update(self._orders, order_id)
+            current = _payment_of(self._orders, order_id, payment_id)
+            cancelled = current.cancelled(reason, self._clock())
+            self._orders.update_payment(cancelled)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.CANCEL,
+                entity_type=PAYMENT_AUDIT_ENTITY,
+                entity_id=payment_id,
+                before=current.audit_snapshot(),
+                after=cancelled.audit_snapshot(),
+                order_id=order_id,
+            )
+            self._uow.commit()
+        return self._details(order)
 
 
 class ListInventoryConcepts:
