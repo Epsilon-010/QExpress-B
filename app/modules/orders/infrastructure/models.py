@@ -78,6 +78,7 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
         CheckConstraint("folio_number > 0", name="folio_number"),
         CheckConstraint(_one_of("status", OrderStatus), name="status"),
         CheckConstraint(_one_of("fuel_level", FuelLevel), name="fuel_level"),
+        CheckConstraint(_one_of("payment_method", PaymentMethod), name="payment_method"),
         CheckConstraint(f"odometer_km BETWEEN 0 AND {MAX_ODOMETER_KM}", name="odometer_km"),
         CheckConstraint("promised_at >= received_at", name="promised_at"),
     )
