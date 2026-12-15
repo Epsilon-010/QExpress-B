@@ -161,6 +161,11 @@ wait for each other. An unknown order answers 404.
   `work_cents` is `totals.total_cents`, `charged_cents` adds the storage, `paid_cents` adds the
   payments that are not cancelled and `due_cents` is what is left (negative when overpaid).
   Delivering an order does not need a balance of zero.
+- `POST /orders/{id}/tracking-link` gives the order a new private link for the customer (201) and
+  answers with the whole order; the link it had stops working. `tracking_link` is
+  `{"url", "message", "created_at"}`, or null until one is generated: `message` is ready to send.
+  Any order takes one, closed ones included. The address starts with `PUBLIC_APP_URL`. The audit
+  entry says when the link was generated, never the token.
 
 ## Commands
 

@@ -1,5 +1,5 @@
 """Service orders: the reception of a vehicle, its inventory, its damage diagram, its requested work,
-its status, the notices to the customer and the payments.
+its status, the notices to the customer, the payments and the private link of the customer.
 
 Admin and staff use them. Orders, work items and payments are never deleted (they are cancelled
 with a reason); a damage mark can be removed while its order is open.
@@ -19,6 +19,7 @@ from app.modules.orders.application.use_cases import (
     ChangeOrderStatus,
     ChangeWorkItemStatus,
     CreateOrder,
+    GenerateTrackingLink,
     GetOrder,
     ListInventoryConcepts,
     ListOrders,
@@ -38,6 +39,7 @@ from app.modules.orders.infrastructure.dependencies import (
     get_change_order_status,
     get_change_work_item_status,
     get_create_order,
+    get_generate_tracking_link,
     get_get_order,
     get_list_inventory_concepts,
     get_list_orders,
@@ -255,3 +257,11 @@ def cancel_payment(
 ) -> OrderOut:
     """Cancel a payment written down by mistake, with the reason. It stays listed and no longer counts."""
     return OrderOut.from_domain(use_case(actor.id, order_id, payment_id, body.reason))
+
+
+@router.post("/{order_id}/tracking-link", status_code=201, responses=problem_responses(404))
+def generate_tracking_link(
+    order_id: UUID, actor: Actor, use_case: Annotated[GenerateTrackingLink, Depends(get_generate_tracking_link)]
+) -> OrderOut:
+    """Give the order a new private link for the customer. The link it had stops working at once."""
+    return OrderOut.from_domain(use_case(actor.id, order_id))

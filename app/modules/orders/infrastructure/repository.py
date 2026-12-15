@@ -12,6 +12,7 @@ from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem,
 from app.modules.orders.domain.notification import NotificationChannel, OrderNotification
 from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
 from app.modules.orders.domain.payment import Payment, PaymentMethod
+from app.modules.orders.domain.tracking import TrackingLink
 from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
@@ -37,6 +38,12 @@ _CATALOG_ORDER = (
 )
 
 
+def _to_tracking_link(model: ServiceOrderModel) -> TrackingLink | None:
+    if model.tracking_token is None or model.tracking_token_created_at is None:
+        return None
+    return TrackingLink(token=model.tracking_token, created_at=model.tracking_token_created_at.astimezone(UTC))
+
+
 def _to_order(model: ServiceOrderModel) -> ServiceOrder:
     return ServiceOrder(
         id=model.id,
@@ -56,6 +63,7 @@ def _to_order(model: ServiceOrderModel) -> ServiceOrder:
         notes=model.notes,
         payment_method=PaymentMethod(model.payment_method) if model.payment_method else None,
         created_at=model.created_at.astimezone(UTC),
+        tracking=_to_tracking_link(model),
     )
 
 
@@ -232,6 +240,17 @@ class SqlAlchemyOrderRepository:
         model.status = order.status.value
         model.delivered_at = order.delivered_at
         self._session.flush()
+
+    def save_tracking_link(self, order: ServiceOrder) -> None:
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order.id))
+        assert model is not None, "save_tracking_link() is called for an order that was just read"
+        model.tracking_token = order.tracking.token if order.tracking else None
+        model.tracking_token_created_at = order.tracking.created_at if order.tracking else None
+        self._session.flush()
+
+    def find_by_tracking_token(self, token: str) -> ServiceOrder | None:
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.tracking_token == token))
+        return _to_order(model) if model else None
 
     def get(self, order_id: UUID) -> ServiceOrder | None:
         model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order_id))

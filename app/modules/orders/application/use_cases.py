@@ -82,6 +82,7 @@ from app.modules.orders.domain.ports import (
     VehicleDirectory,
     WorkerDirectory,
 )
+from app.modules.orders.domain.tracking import SharedLink, TrackingLink, new_tracking_token
 from app.modules.orders.domain.work import (
     WORK_ITEM_AUDIT_ENTITY,
     WorkItem,
@@ -246,6 +247,7 @@ class OrderDetail:
     storage: StorageCharge
     payments: list[PaymentLine]
     balance: Balance
+    tracking_link: SharedLink | None
 
 
 def _work_lines(workers: WorkerDirectory, items: Sequence[WorkItem]) -> list[WorkLine]:
@@ -257,7 +259,8 @@ def _work_lines(workers: WorkerDirectory, items: Sequence[WorkItem]) -> list[Wor
 
 class OrderDetails:
     """Completes an order with its customer, vehicle, advisor, inventory, damage marks, work, timeline,
-    notices, payments and what is owed. The storage of a vehicle still in the workshop counts up to now.
+    notices, payments, what is owed and the link of the customer, which starts with `public_url`.
+    The storage of a vehicle still in the workshop counts up to now.
     """
 
     def __init__(  # noqa: PLR0913, PLR0917 - one collaborator per thing an order shows
@@ -268,6 +271,8 @@ class OrderDetails:
         users: UserDirectory,
         workers: WorkerDirectory,
         clock: Clock = utc_now,
+        *,
+        public_url: str,
     ) -> None:
         self._orders = orders
         self._customers = customers
@@ -275,6 +280,7 @@ class OrderDetails:
         self._users = users
         self._workers = workers
         self._clock = clock
+        self._public_url = public_url
 
     def _user_name(self, user_id: UUID) -> str:
         user = self._users.find_by_id(user_id)
@@ -313,6 +319,10 @@ class OrderDetails:
             storage=storage,
             payments=[PaymentLine(payment, names[payment.received_by]) for payment in payments],
             balance=Balance.of(totals.total_cents, storage.fee_cents, payments),
+            tracking_link=given(
+                order.tracking,
+                lambda link: SharedLink.of(link, self._public_url, f"{vehicle.brand} {vehicle.model}"),
+            ),
         )
 
 
@@ -1026,3 +1036,41 @@ class OrderLookup:
 
     def concept_names(self, concept_ids: Collection[UUID]) -> Mapping[UUID, str]:
         return self._catalog.names(concept_ids)
+
+
+class GenerateTrackingLink:
+    """Gives the order a new private link; the one it had stops working.
+
+    Any order takes one, also a closed one: replacing the link is how a shared one is withdrawn.
+    """
+
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        orders: OrderRepository,
+        details: OrderDetails,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._uow = uow
+        self._orders = orders
+        self._details = details
+        self._audit = audit
+        self._clock = clock
+
+    def __call__(self, actor_id: UUID, order_id: UUID) -> OrderDetail:
+        with self._uow:
+            current = _order_for_update(self._orders, order_id)
+            updated = replace(current, tracking=TrackingLink(token=new_tracking_token(), created_at=self._clock()))
+            self._orders.save_tracking_link(updated)
+            self._audit.record(
+                actor_id=actor_id,
+                action=AuditAction.UPDATE,
+                entity_type=AUDIT_ENTITY,
+                entity_id=order_id,
+                before=current.tracking_snapshot(),
+                after=updated.tracking_snapshot(),
+                order_id=order_id,
+            )
+            self._uow.commit()
+        return self._details(updated)

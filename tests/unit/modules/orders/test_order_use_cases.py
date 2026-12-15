@@ -66,6 +66,9 @@ def _concept(name: str, value_type: ValueType = ValueType.YES_NO, *, is_active: 
     )
 
 
+PUBLIC_URL = "https://example.com"
+
+
 @dataclass
 class World:
     uow: FakeUnitOfWork = field(default_factory=FakeUnitOfWork)
@@ -134,6 +137,7 @@ class World:
             UserLookup(self.users),
             WorkerLookup(self.workers),
             self.clock,
+            public_url=PUBLIC_URL,
         )
 
     def create(self, **overrides: object) -> OrderDetail:

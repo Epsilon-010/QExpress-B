@@ -484,7 +484,7 @@ def _create_order(session: Session, audit: AuditTrail | None = None) -> CreateOr
     customers = CustomerLookup(SqlAlchemyCustomerRepository(session))
     vehicles = VehicleLookup(SqlAlchemyVehicleRepository(session))
     users, workers = UserLookup(SqlAlchemyUserRepository(session)), WorkerLookup(SqlAlchemyWorkerRepository(session))
-    details = OrderDetails(orders, customers, vehicles, users, workers)
+    details = OrderDetails(orders, customers, vehicles, users, workers, public_url="https://example.com")
     return CreateOrder(
         SqlAlchemyUnitOfWork(session), orders, customers, vehicles, details, audit or build_audit_trail(session)
     )
