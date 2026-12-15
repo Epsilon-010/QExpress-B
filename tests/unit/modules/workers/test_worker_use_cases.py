@@ -11,8 +11,9 @@ from app.modules.workers.application.use_cases import (
     ListWorkers,
     UpdateWorker,
     UpdateWorkerCommand,
+    WorkerLookup,
 )
-from app.modules.workers.domain.errors import WorkerNotFoundError
+from app.modules.workers.domain.errors import WorkerInactiveError, WorkerNotFoundError
 from app.modules.workers.domain.worker import Worker
 from app.shared.domain.errors import InvalidValueError
 from tests.unit.modules.fakes import FakeUnitOfWork, FixedClock, InMemoryAuditLog, InMemoryWorkers, audit_trail
@@ -187,3 +188,32 @@ def test_workers_are_read_one_by_one_and_listed_by_name_optionally_by_active_fla
     assert ListWorkers(world.workers)() == [first, second, third]
     assert ListWorkers(world.workers)(active=True) == [first, third]
     assert ListWorkers(world.workers)(active=False) == [second]
+
+
+def test_other_modules_assign_only_a_worker_that_exists_and_is_active() -> None:
+    world = World()
+    active = world.stored()
+    inactive = world.stored(name="Worker 2", is_active=False)
+    lookup = WorkerLookup(world.workers)
+
+    assert lookup.assignable(active.id) == active
+    with pytest.raises(WorkerInactiveError, match="That worker is inactive"):
+        lookup.assignable(inactive.id)
+    with pytest.raises(WorkerNotFoundError, match="Worker not found"):
+        lookup.assignable(uuid4())
+    # Looking a worker up changes nothing and locks nothing.
+    assert world.workers.locked == []
+    assert world.log.entries == []
+
+
+def test_other_modules_find_workers_by_id_active_or_not() -> None:
+    world = World()
+    active = world.stored()
+    inactive = world.stored(name="Worker 2", is_active=False)
+    world.stored(name="Worker 3")
+    lookup = WorkerLookup(world.workers)
+
+    found = lookup.find_many({active.id, inactive.id, uuid4()})
+
+    assert sorted(found, key=lambda worker: worker.name) == [active, inactive]
+    assert lookup.find_many([]) == []
