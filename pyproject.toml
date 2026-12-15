@@ -19,8 +19,10 @@ dependencies = [
 dev = [
     "httpx>=0.29.0",
     "hypothesis>=6.173.3",
+    "locust>=2.48.0",
     "mutmut>=3.10.0",
     "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -65,6 +67,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "ARG001", "ARG002", "PLR0913"]
 "scripts/**" = ["T20", "S603", "S607"]
+"load/**" = ["T20"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.Cookie"]
@@ -73,7 +76,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "f
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "tests", "scripts"]
+files = ["app", "tests", "scripts", "load"]
 
 [[tool.mypy.overrides]]
 module = ["schemathesis.*"]
@@ -86,6 +89,9 @@ min_confidence = 80
 ignore_names = ["cls"]  # Pydantic validators are classmethods that may not use cls
 
 [tool.mutmut]
-# Mutation testing targets pure domain rules only; run it in WSL (it does not run on native Windows).
-paths_to_mutate = ["app/modules/"]
-tests_dir = ["tests/unit/"]
+# Mutation testing targets the rules and the use cases; run it on Linux or WSL (it does not run on native Windows).
+source_paths = ["app/"]
+only_mutate = ["app/modules/*/domain/*", "app/modules/*/application/*"]
+pytest_add_cli_args = ["--hypothesis-profile=mutation"]
+pytest_add_cli_args_test_selection = ["tests/unit/"]
+also_copy = ["alembic", "alembic.ini"]

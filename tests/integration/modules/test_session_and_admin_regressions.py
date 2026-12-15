@@ -96,7 +96,8 @@ def test_the_login_limit_does_not_trust_a_client_supplied_forwarded_header(
 
     assert codes == [401, 401, 401, 401, 401, 429]
     assert login(client, staff.email).status_code == 429
-    assert count(session, LoginAttemptModel) == 10
+    # Five failures, each counted for the client, the account and the address.
+    assert count(session, LoginAttemptModel) == 15
 
 
 def test_two_admins_demoting_each_other_at_once_never_get_a_server_error(

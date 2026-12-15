@@ -24,6 +24,7 @@ from app.modules.auth.domain.session import (
     LoginPolicy,
     RefreshToken,
     account_key,
+    address_key,
     client_key,
     hash_token,
     refresh_lifetime,
@@ -63,21 +64,27 @@ class SessionIssuer:
         self._access_lifetime = access_lifetime
         self._new_token = new_token
 
+    def forget_expired(self) -> None:
+        self._tokens.delete_expired(self._clock())
+
     def issue(self, user: User, family_id: UUID | None = None) -> IssuedSession:
         now = self._clock()
         lifetime = refresh_lifetime(user.role)
+        session_id = family_id or uuid4()
         refresh_token = self._new_token()
         self._tokens.add(
             RefreshToken(
                 id=uuid4(),
                 user_id=user.id,
-                family_id=family_id or uuid4(),
+                family_id=session_id,
                 token_hash=hash_token(refresh_token),
                 session_version=user.session_version,
                 expires_at=now + lifetime,
             )
         )
-        claims = AccessClaims(user_id=user.id, role=user.role, session_version=user.session_version)
+        claims = AccessClaims(
+            user_id=user.id, role=user.role, session_version=user.session_version, session_id=session_id
+        )
         return IssuedSession(
             user=user,
             access_token=self._codec.encode(claims, now + self._access_lifetime),
@@ -112,6 +119,7 @@ class Login:
         limits = {
             client_key(client_ip, email): self._policy.max_failures_per_client,
             account_key(email): self._policy.max_failures_per_account,
+            address_key(client_ip): self._policy.max_failures_per_address,
         }
         now = self._clock()
         with self._uow:
@@ -128,6 +136,7 @@ class Login:
                     self._attempts.add(key, now)
                 self._uow.commit()
                 raise InvalidCredentialsError
+            self._issuer.forget_expired()
             session = self._issuer.issue(user)
             self._uow.commit()
         return session
@@ -190,13 +199,17 @@ class Logout:
 class Authenticate:
     """Identify the caller from an access token and confirm its session is still open."""
 
-    def __init__(self, users: UserFinder, codec: AccessTokenCodec) -> None:
+    def __init__(self, users: UserFinder, tokens: RefreshTokenRepository, codec: AccessTokenCodec) -> None:
         self._users = users
+        self._tokens = tokens
         self._codec = codec
 
     def __call__(self, access_token: str | None) -> User:
         claims = self._codec.decode(access_token) if access_token else None
         user = self._users.find_by_id(claims.user_id) if claims else None
         if claims is None or user is None or not user.is_active or user.session_version != claims.session_version:
+            raise NotAuthenticatedError
+        # A logout closes the session at once, also for the access token that was still running.
+        if not self._tokens.is_family_open(claims.session_id):
             raise NotAuthenticatedError
         return user

@@ -8,13 +8,19 @@ SECRET = "s" * 32
 
 
 def _settings(**values: object) -> Settings:
-    return Settings(_env_file=None, database_url=DATABASE_URL, **values)  # type: ignore[arg-type]  # test helper
+    given: dict[str, object] = {"environment": "development", **values}
+    return Settings(_env_file=None, database_url=DATABASE_URL, **given)  # type: ignore[arg-type]  # test helper
 
 
 def test_auth_settings_have_safe_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ["COOKIE_SECURE", "ACCESS_TOKEN_MINUTES", "LOGIN_MAX_FAILURES_PER_CLIENT"]:
         monkeypatch.delenv(name, raising=False)
-    for name in ["LOGIN_MAX_FAILURES_PER_ACCOUNT", "LOGIN_WINDOW_MINUTES"]:
+    for name in [
+        "LOGIN_MAX_FAILURES_PER_ACCOUNT",
+        "LOGIN_WINDOW_MINUTES",
+        "LOGIN_MAX_FAILURES_PER_ADDRESS",
+        "REQUESTS_PER_MINUTE",
+    ]:
         monkeypatch.delenv(name, raising=False)
 
     settings = _settings(jwt_secret=SECRET)
@@ -26,6 +32,8 @@ def test_auth_settings_have_safe_defaults(monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.login_max_failures_per_client == 5
     assert settings.login_max_failures_per_account == 50
     assert settings.login_window_minutes == 15
+    assert settings.login_max_failures_per_address == 30
+    assert settings.requests_per_minute == 600
 
 
 def test_the_jwt_secret_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,3 +71,10 @@ def test_the_customer_link_needs_https_in_production() -> None:
         _settings(jwt_secret=SECRET, environment="production", public_app_url="http://example.com")
 
     assert _settings(jwt_secret=SECRET, environment="production", public_app_url="https://example.com")
+
+
+def test_production_refuses_session_cookies_without_https() -> None:
+    with pytest.raises(ValidationError, match="COOKIE_SECURE must be true"):
+        _settings(
+            jwt_secret=SECRET, environment="production", public_app_url="https://example.com", cookie_secure=False
+        )

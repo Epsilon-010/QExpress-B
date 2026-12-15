@@ -21,7 +21,7 @@ class RefreshTokenModel(UUIDPrimaryKey, CreatedAt, Base):
 
 
 class LoginAttemptModel(UUIDPrimaryKey, CreatedAt, Base):
-    """One row per failed login and per key (`client:<ip>:<email>` and `account:<email>`)."""
+    """One row per failed login and per key (`client:<ip>:<email>`, `account:<email>` and `address:<ip>`)."""
 
     __tablename__ = "login_attempts"
 

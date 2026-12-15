@@ -7,7 +7,7 @@ from app.modules.auth.domain.session import AccessClaims
 from app.modules.users.domain.user import Role
 
 _ALGORITHM = "HS256"
-_REQUIRED_CLAIMS = ["sub", "role", "sv", "exp", "jti"]
+_REQUIRED_CLAIMS = ["sub", "role", "sv", "sid", "exp", "jti"]
 
 
 class JwtAccessTokenCodec:
@@ -21,6 +21,7 @@ class JwtAccessTokenCodec:
             "sub": str(claims.user_id),
             "role": claims.role.value,
             "sv": claims.session_version,
+            "sid": str(claims.session_id),
             "exp": expires_at,
             "jti": uuid4().hex,
         }
@@ -30,7 +31,10 @@ class JwtAccessTokenCodec:
         try:
             payload = jwt.decode(token, self._secret, algorithms=[_ALGORITHM], options={"require": _REQUIRED_CLAIMS})
             return AccessClaims(
-                user_id=UUID(payload["sub"]), role=Role(payload["role"]), session_version=int(payload["sv"])
+                user_id=UUID(payload["sub"]),
+                role=Role(payload["role"]),
+                session_version=int(payload["sv"]),
+                session_id=UUID(payload["sid"]),
             )
-        except (jwt.InvalidTokenError, ValueError, TypeError):
+        except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError):
             return None

@@ -155,6 +155,12 @@ class InMemoryRefreshTokens:
             if token.family_id == family_id and token.revoked_at is None:
                 self.rows[token.id] = replace(token, revoked_at=at)
 
+    def is_family_open(self, family_id: UUID) -> bool:
+        return any(token.family_id == family_id and token.revoked_at is None for token in self.rows.values())
+
+    def delete_expired(self, now: datetime) -> None:
+        self.rows = {key: token for key, token in self.rows.items() if token.expires_at > now}
+
 
 class InMemoryLoginAttempts:
     def __init__(self) -> None:

@@ -1,7 +1,7 @@
 import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
@@ -76,7 +76,7 @@ def test_a_login_answers_the_user_and_sets_both_cookies_out_of_reach_of_scripts(
         assert cookie.value not in response.text
 
     claims = jwt.decode(access.value, settings.jwt_secret.get_secret_value(), algorithms=["HS256"])
-    assert set(claims) == {"sub", "role", "sv", "exp", "jti"}
+    assert set(claims) == {"sub", "role", "sv", "sid", "exp", "jti"}
     assert (claims["sub"], claims["role"], claims["sv"]) == (str(admin.id), "admin", 1)
     expires_in = claims["exp"] - datetime.now(UTC).timestamp()
     assert 14 * 60 < expires_in <= 15 * 60
@@ -86,9 +86,27 @@ def test_a_login_answers_the_user_and_sets_both_cookies_out_of_reach_of_scripts(
     assert len(refresh.value) >= 64
     assert (stored.user_id, stored.session_version, stored.rotated_at, stored.revoked_at) == (admin.id, 1, None, None)
     assert (stored.id.version, stored.family_id.version) == (4, 4)
+    assert claims["sid"] == str(stored.family_id)
     lifetime = stored.expires_at - datetime.now(UTC)
     assert timedelta(days=6, hours=23) < lifetime <= timedelta(days=7)
     assert count(session, LoginAttemptModel) == 0
+
+
+def test_a_login_forgets_the_expired_sessions_and_keeps_the_open_ones(
+    client: TestClient, staff: User, session: Session, new_client: Callable[..., TestClient]
+) -> None:
+    for browser in (client, new_client()):
+        assert login(browser, STAFF_EMAIL).status_code == 200
+    expired, still_open = _tokens(session)
+    expired.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+
+    assert login(new_client(), STAFF_EMAIL).status_code == 200
+
+    kept = {token.id for token in _tokens(session)}
+    assert expired.id not in kept
+    assert still_open.id in kept
+    assert len(kept) == 2
 
 
 def test_a_staff_session_lasts_twelve_hours(client: TestClient, staff: User, session: Session) -> None:
@@ -133,11 +151,9 @@ def test_a_wrong_email_a_wrong_password_and_an_inactive_user_get_the_same_answer
         assert set_cookies(response) == {}
     assert _tokens(session) == []
     keys = sorted(session.scalars(select(LoginAttemptModel.key)))
-    assert keys == sorted(
-        f"{scope}{email}"
-        for email in ("nobody@example.com", ADMIN_EMAIL, "inactive1@example.com")
-        for scope in ("client:testclient:", "account:")
-    )
+    emails = ("nobody@example.com", ADMIN_EMAIL, "inactive1@example.com")
+    by_email = [f"{scope}{email}" for email in emails for scope in ("client:testclient:", "account:")]
+    assert keys == sorted(by_email + ["address:testclient"] * 3)
 
 
 def test_the_sixth_failed_login_from_a_client_is_a_429_while_another_client_still_logs_in(
@@ -156,7 +172,8 @@ def test_the_sixth_failed_login_from_a_client_is_a_429_while_another_client_stil
     assert correct_password.status_code == 429
     assert set_cookies(correct_password) == {}
     assert elsewhere.status_code == 200
-    assert count(session, LoginAttemptModel) == 10
+    # Five failures, each counted for the client, the account and the address.
+    assert count(session, LoginAttemptModel) == 15
 
 
 def test_successful_logins_are_never_counted(client: TestClient, admin: User, session: Session) -> None:
@@ -196,15 +213,18 @@ def test_me_answers_the_current_user(admin_client: TestClient, admin: User) -> N
 def test_me_without_a_valid_access_cookie_is_a_401(
     client: TestClient, admin: User, settings: Settings, new_client: Callable[..., TestClient]
 ) -> None:
-    claims = AccessClaims(user_id=admin.id, role=Role.ADMIN, session_version=1)
+    claims = AccessClaims(user_id=admin.id, role=Role.ADMIN, session_version=1, session_id=uuid4())
     now = datetime.now(UTC)
     expired = JwtAccessTokenCodec(settings.jwt_secret.get_secret_value()).encode(claims, now - timedelta(seconds=1))
     forged = JwtAccessTokenCodec("another-secret-of-at-least-32-chars!").encode(claims, now + timedelta(minutes=5))
     unsigned = jwt.encode({"sub": str(admin.id), "role": "admin", "sv": 1}, key="", algorithm="none")
-    valid = JwtAccessTokenCodec(settings.jwt_secret.get_secret_value()).encode(claims, now + timedelta(minutes=5))
+    never_opened = JwtAccessTokenCodec(settings.jwt_secret.get_secret_value()).encode(
+        claims, now + timedelta(minutes=5)
+    )
 
     answers = [client.get(f"{AUTH}/me")]
-    for token in (expired, forged, unsigned, "not-a-jwt", valid[:-2]):
+    # `never_opened` is authentic and not expired, but no login opened its session.
+    for token in (never_opened, expired, forged, unsigned, "not-a-jwt", never_opened[:-2]):
         other = new_client()
         other.cookies.set("access_token", token)
         answers.append(other.get(f"{AUTH}/me"))
@@ -213,9 +233,6 @@ def test_me_without_a_valid_access_cookie_is_a_401(
         assert response.status_code == 401
         assert response.headers["content-type"] == "application/problem+json"
         assert response.json() == problem(401, "Unauthorized", "Not authenticated")
-    accepted = new_client()
-    accepted.cookies.set("access_token", valid)
-    assert accepted.get(f"{AUTH}/me").status_code == 200
 
 
 def test_a_refresh_rotates_the_token_and_keeps_the_session_working(
@@ -289,7 +306,9 @@ def test_an_expired_refresh_token_is_a_401(admin_client: TestClient, session: Se
 
 def test_logout_revokes_the_session_and_clears_the_cookies(admin_client: TestClient, session: Session) -> None:
     refresh_token = admin_client.cookies.get("refresh_token")
+    access_token = admin_client.cookies.get("access_token")
     assert refresh_token is not None
+    assert access_token is not None
 
     response = admin_client.post(f"{AUTH}/logout")
 
@@ -300,6 +319,8 @@ def test_logout_revokes_the_session_and_clears_the_cookies(admin_client: TestCli
     assert admin_client.cookies.get("refresh_token") is None
     [stored] = _tokens(session)
     assert stored.revoked_at is not None
+    assert admin_client.get(f"{AUTH}/me").status_code == 401
+    admin_client.cookies.set("access_token", access_token)
     assert admin_client.get(f"{AUTH}/me").status_code == 401
     admin_client.cookies.set("refresh_token", refresh_token)
     assert admin_client.post(f"{AUTH}/refresh").status_code == 401

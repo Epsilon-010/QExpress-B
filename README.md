@@ -32,8 +32,18 @@ command again with an email that already exists reports it and changes nothing.
 Login sets two cookies that scripts cannot read: a 15-minute access token (`/api`) and a refresh
 token (`/api/v1/auth`) that lasts 7 days for an admin and 12 hours for staff. Deactivating a user or
 changing its password or role closes its sessions. Five failed logins from one address for the same
-email (or fifty for one email from anywhere) within 15 minutes block further attempts until the
-window passes. The settings are described in `.env.example`.
+email (or fifty for one email from anywhere, or thirty from one address whatever the email) within 15
+minutes block further attempts until the window passes. Logging out closes the access token at once. The settings are described in `.env.example`.
+
+## Protections of every route
+
+- 600 requests per minute from one address, then 429 with `Retry-After`. The count lives in memory: run
+  the API as one process, or put the limit in the proxy.
+- A body over 1 MiB answers 413. Answers carry `nosniff`, `no-store`, `DENY` framing and no referrer.
+- `ENVIRONMENT` is `production` when it is not set. Production refuses to start with the example secret,
+  without secure cookies or without an https `PUBLIC_APP_URL`, and serves no `/docs` nor `/openapi.json`.
+- The access log shows `/tracking/***` instead of the token of a customer link. A proxy in front has its
+  own log: keep the paths `/t/` and `/api/v1/tracking/` out of it too.
 
 ## Catalogs
 
@@ -189,6 +199,8 @@ token travels in the path, so keep access logs private.
 | Regenerate `openapi.json` after an API change | `uv run python scripts/quality.py api` |
 | Tests only | `uv run pytest` |
 | New migration | `uv run alembic revision --autogenerate -m "<message>"` |
-| Mutation testing (WSL only, domain rules) | `uv run mutmut run` then `uv run mutmut results` |
+| Mutation testing (Linux or WSL; rules and use cases) | `uv run mutmut run` then `uv run mutmut results` |
+| Load test (Locust, on a database of its own) | `uv run python scripts/load_test.py --users 20 --seconds 30` |
+| Known vulnerabilities in the dependencies | `uv run pip-audit --skip-editable` |
 
 Tests need Postgres running; they create and migrate the `<database>_test` database themselves.

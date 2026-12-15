@@ -53,7 +53,7 @@ def current_user(
     access_token: Annotated[str | None, Depends(_access_cookie)], session: SessionDep, settings: SettingsDep
 ) -> User:
     """The active user of the access cookie; answers 401 when there is none or its session was closed."""
-    return Authenticate(_users(session), _codec(settings))(access_token)
+    return Authenticate(_users(session), SqlAlchemyRefreshTokenRepository(session), _codec(settings))(access_token)
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
@@ -73,6 +73,7 @@ def get_login(session: SessionDep, settings: SettingsDep) -> Login:
     policy = LoginPolicy(
         max_failures_per_client=settings.login_max_failures_per_client,
         max_failures_per_account=settings.login_max_failures_per_account,
+        max_failures_per_address=settings.login_max_failures_per_address,
         window=timedelta(minutes=settings.login_window_minutes),
     )
     return Login(
