@@ -9,7 +9,7 @@ import logging
 import re
 from copy import deepcopy
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
@@ -22,7 +22,10 @@ _PRIVATE_LINK = re.compile(r"(/tracking/)[^/?\s]+")
 def _hide_link(text: str) -> str:
     """The route is reached by any percent-encoded spelling of it, so the decoded text is what is searched."""
     decoded = unquote(text)
-    return _PRIVATE_LINK.sub(r"\1***", decoded) if _PRIVATE_LINK.search(decoded) else text
+    if not _PRIVATE_LINK.search(decoded):
+        return text
+    # Encoded again, so a line break in the path cannot write a line of its own in the log.
+    return quote(_PRIVATE_LINK.sub(r"\1***", decoded), safe="/?&=*")
 
 
 class PrivateLinkFilter(logging.Filter):

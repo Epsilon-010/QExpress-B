@@ -41,9 +41,12 @@ def test_the_access_log_never_shows_the_token_of_a_customer_link(capsys: pytest.
 
     logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/tracking/secret-token?a=1", "1.1", 200)
     logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/%74racking%2Fsecret-token", "1.1", 200)
+    logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/tracking/x%0AINFO: forged", "1.1", 200)
     logging.getLogger("uvicorn.access").info(line, "10.0.0.1:1", "GET", "/api/v1/orders/123", "1.1", 200)
 
     logged = capsys.readouterr().out
     assert "secret-token" not in logged
+    # One line per request: an encoded line break never becomes a real one.
+    assert len(logged.splitlines()) == 4
     assert "/api/v1/tracking/***?a=1" in logged
     assert "/api/v1/orders/123" in logged
