@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -135,6 +136,24 @@ def test_an_update_saves_the_reception_fields_and_nothing_else(world: World, ses
     assert row is not None
     assert (row.folio_number, row.status, row.customer_id) == (1, "received", world.customer.id)
     assert (row.fuel_level, row.tower) == ("1/1", None)
+
+
+def test_orders_created_at_the_same_time_get_consecutive_folios(world: World, engine: Engine) -> None:
+    world.session.commit()
+    simultaneous = 12
+
+    def create(_: int) -> int:
+        with Session(engine, expire_on_commit=False) as own_session:
+            orders = SqlAlchemyOrderRepository(own_session)
+            folio_number = orders.next_folio_number()
+            orders.add(world.order(folio_number))
+            own_session.commit()
+            return folio_number
+
+    with ThreadPoolExecutor(max_workers=simultaneous) as pool:
+        folios = list(pool.map(create, range(simultaneous)))
+
+    assert sorted(folios) == list(range(1, simultaneous + 1))
 
 
 def test_the_next_folio_follows_the_highest_one_and_a_repeated_folio_is_refused(world: World, session: Session) -> None:
