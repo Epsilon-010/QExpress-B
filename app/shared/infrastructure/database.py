@@ -71,13 +71,13 @@ async def get_session(request: Request) -> AsyncIterator[Session]:
             await turns.acquire()
     except TimeoutError:
         raise HTTPException(503, "The system is busy; try again in a moment", {"Retry-After": "5"}) from None
-    session = Session(get_engine(), expire_on_commit=False)
     try:
-        yield session
-    finally:
-        # Also when the client left: a turn given back without its connection would be a lie.
-        with CancelScope(shield=True):
-            try:
+        session = Session(get_engine(), expire_on_commit=False)
+        try:
+            yield session
+        finally:
+            # Also when the client left: a turn given back without its connection would be a lie.
+            with CancelScope(shield=True):
                 await run_in_threadpool(session.close)
-            finally:
-                turns.release()
+    finally:
+        turns.release()

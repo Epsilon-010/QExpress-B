@@ -65,3 +65,21 @@ def test_a_request_that_waits_too_long_for_its_turn_is_told_to_come_back(
     assert busy.headers["retry-after"] == "5"
     assert busy.json()["detail"] == "The system is busy; try again in a moment"
     assert free.status_code == 200
+
+
+def test_a_session_that_cannot_be_created_gives_its_turn_back(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_engine() -> Engine:
+        raise RuntimeError("no engine")
+
+    monkeypatch.setattr(database, "get_engine", no_engine)
+    app = create_app(settings)
+
+    async def fail_more_times_than_there_are_turns() -> list[int]:
+        monkeypatch.setattr(database, "MAX_WAIT_SECONDS", 0.05)
+        transport = httpx.ASGITransport(app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+            return [(await client.get("/api/v1/health")).status_code for _ in range(database.MAX_CONNECTIONS + 1)]
+
+    assert asyncio.run(fail_more_times_than_there_are_turns()) == [500] * (database.MAX_CONNECTIONS + 1)
