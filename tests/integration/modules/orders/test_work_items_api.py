@@ -47,6 +47,7 @@ ITEM_FIELDS = {
 LIST_FIELDS = {"id", "folio_number", "status", "received_at", "promised_at", "delivered_at", "customer", "vehicle"}
 LABOR: dict[str, object] = {"kind": "labor", "description": "Change the brake pads", "unit_price_cents": 45_000}
 NO_TOTALS = {"parts_cents": 0, "labor_cents": 0, "outsourced_cents": 0, "total_cents": 0}
+NO_BALANCE = {"work_cents": 0, "storage_cents": 0, "charged_cents": 0, "paid_cents": 0, "due_cents": 0}
 CLOSED = "A cancelled or delivered order cannot be edited"
 FULL = "This order already has the most work items allowed"
 NOT_ALLOWED = "That status change is not allowed"
@@ -310,7 +311,7 @@ def test_an_order_is_read_with_its_work_by_position_and_the_three_totals_of_the_
 
     # Before the first item the order reads as it always did, with no work and totals of zero.
     assert without_work == order
-    assert (order["work_items"], order["totals"]) == ([], NO_TOTALS)
+    assert (order["work_items"], order["totals"], order["balance"]) == ([], NO_TOTALS, NO_BALANCE)
     assert before_cancelling == {
         "parts_cents": 169_999,
         "labor_cents": 45_000,
@@ -321,6 +322,7 @@ def test_an_order_is_read_with_its_work_by_position_and_the_three_totals_of_the_
     assert admin_client.get(f"{ORDERS}/{order['id']}").json() == order | {
         "work_items": [done, parts, outside, cancelled],
         "totals": {"parts_cents": 70_000, "labor_cents": 45_000, "outsourced_cents": 80_000, "total_cents": 195_000},
+        "balance": NO_BALANCE | {"work_cents": 195_000, "charged_cents": 195_000, "due_cents": 195_000},
     }
     listed = admin_client.get(ORDERS).json()
     assert listed["total"] == 2
@@ -804,6 +806,7 @@ def test_the_work_of_a_delivered_or_cancelled_order_cannot_be_changed(
         "status": status,
         "work_items": [item],
         "totals": NO_TOTALS | {"labor_cents": 45_000, "total_cents": 45_000},
+        "balance": NO_BALANCE | {"work_cents": 45_000, "charged_cents": 45_000, "due_cents": 45_000},
     }
     assert _stored_items(session) == [_as_stored(item)]
     assert len(audit_rows(session)) == 2

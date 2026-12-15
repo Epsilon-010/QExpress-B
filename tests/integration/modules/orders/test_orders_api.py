@@ -16,8 +16,10 @@ from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
     OrderDamageMarkModel,
     OrderInventoryItemModel,
+    OrderNotificationModel,
     OrderStatusHistoryModel,
     OrderWorkItemModel,
+    PaymentModel,
     ServiceOrderModel,
 )
 from app.modules.orders.infrastructure.repository import SqlAlchemyOrderRepository
@@ -61,6 +63,11 @@ ORDER_FIELDS = {
     "work_items",
     "totals",
     "status_history",
+    "notifications",
+    "storage",
+    "payments",
+    "payment_method",
+    "balance",
     "created_at",
 }
 LIST_FIELDS = {"id", "folio_number", "status", "received_at", "promised_at", "delivered_at", "customer", "vehicle"}
@@ -77,9 +84,13 @@ ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("POST", f"{ORDERS}/{uuid4()}/work-items", {"kind": "labor", "description": "Brakes", "unit_price_cents": 100}),
     ("PATCH", f"{ORDERS}/{uuid4()}/work-items/{uuid4()}", {"quantity": 2}),
     ("POST", f"{ORDERS}/{uuid4()}/work-items/{uuid4()}/status", {"status": "done"}),
+    ("POST", f"{ORDERS}/{uuid4()}/status", {"status": "diagnosing"}),
+    ("POST", f"{ORDERS}/{uuid4()}/notifications", {"channel": "call"}),
+    ("POST", f"{ORDERS}/{uuid4()}/payments", {"method": "cash", "amount_cents": 100}),
+    ("POST", f"{ORDERS}/{uuid4()}/payments/{uuid4()}/cancel", {"reason": "Typed twice"}),
 ]
 ROUTE_IDS = ["concepts", "list", "create", "get", "update", "inventory", "add-mark", "update-mark", "remove-mark"]
-ROUTE_IDS += ["add-work", "update-work", "move-work"]
+ROUTE_IDS += ["add-work", "update-work", "move-work", "move", "notify", "pay", "cancel-payment"]
 
 
 @pytest.fixture
@@ -130,8 +141,10 @@ def _nothing_was_stored(session: Session) -> bool:
         count(session, OrderInventoryItemModel),
         count(session, OrderDamageMarkModel),
         count(session, OrderWorkItemModel),
+        count(session, OrderNotificationModel),
+        count(session, PaymentModel),
         audit_rows(session),
-    ) == (0, 0, 0, 0, 0, [])
+    ) == (0, 0, 0, 0, 0, 0, 0, [])
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=ROUTE_IDS)
@@ -239,6 +252,12 @@ def test_an_admin_receives_a_vehicle_and_the_order_its_timeline_and_its_audit_en
                 "note": None,
             }
         ],
+        # Nothing was notified nor paid yet: the new blocks of the order read empty.
+        "notifications": [],
+        "storage": {"free_until": None, "days_charged": 0, "fee_cents": 0},
+        "payments": [],
+        "payment_method": None,
+        "balance": {"work_cents": 0, "storage_cents": 0, "charged_cents": 0, "paid_cents": 0, "due_cents": 0},
         "created_at": body["created_at"],
     }
 
@@ -368,7 +387,7 @@ EARLY = "The promised date cannot be before the reception"
         ({"folio_number": 99}, "Invalid fields: folio_number"),
         ({"advisor_id": str(uuid4())}, "Invalid fields: advisor_id"),
         ({"delivered_at": "2026-12-14T09:00:00Z"}, "Invalid fields: delivered_at"),
-        ({"payment_method": "cash"}, "Invalid fields: payment_method"),
+        ({"payment_method": "check"}, "Invalid fields: payment_method"),
         ({"tracking_token": "x"}, "Invalid fields: tracking_token"),
         ({"customer_id": "1"}, "Invalid fields: customer_id"),
         ({"vehicle_id": None}, "Invalid fields: vehicle_id"),

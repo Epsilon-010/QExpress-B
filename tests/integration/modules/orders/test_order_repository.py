@@ -86,6 +86,7 @@ class World:
             "color_tag": None,
             "notify_phone": None,
             "notes": None,
+            "payment_method": None,
             "created_at": RECEIVED,
         } | fields
         return ServiceOrder(id=uuid4(), folio_number=folio_number, **values)  # type: ignore[arg-type]  # known fields

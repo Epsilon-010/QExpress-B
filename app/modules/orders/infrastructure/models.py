@@ -3,6 +3,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -24,14 +25,17 @@ from app.modules.orders.domain.inventory import (
     Subsection,
     ValueType,
 )
+from app.modules.orders.domain.notification import NotificationChannel
 from app.modules.orders.domain.order import (
     MAX_COLOR_TAG_LENGTH,
     MAX_NOTES_LENGTH,
     MAX_ODOMETER_KM,
+    MAX_STATUS_NOTE_LENGTH,
     MAX_TOWER_LENGTH,
     FuelLevel,
     OrderStatus,
 )
+from app.modules.orders.domain.payment import MAX_PAYMENT_CENTS, PaymentMethod
 from app.modules.orders.domain.work import (
     MAX_CANCEL_REASON_LENGTH,
     MAX_QUANTITY,
@@ -42,8 +46,6 @@ from app.modules.orders.domain.work import (
 )
 from app.shared.domain.phone import MAX_PHONE_LENGTH
 from app.shared.infrastructure.database import Base, CreatedAt, UUIDPrimaryKey
-
-MAX_STATUS_NOTE_LENGTH = 300
 
 
 def _one_of(column: str, values: type[StrEnum]) -> str:
@@ -97,8 +99,9 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
     color_tag: Mapped[str | None] = mapped_column(String(MAX_COLOR_TAG_LENGTH))
     notify_phone: Mapped[str | None] = mapped_column(String(MAX_PHONE_LENGTH))
     notes: Mapped[str | None] = mapped_column(String(MAX_NOTES_LENGTH))
-    # Filled by later slices: payments and the customer's tracking link.
+    # The form of payment written on the paper form; the payments themselves are rows of `payments`.
     payment_method: Mapped[str | None] = mapped_column(String(20))
+    # Filled by a later slice: the customer's tracking link.
     tracking_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     tracking_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -180,3 +183,36 @@ class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
     changed_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     note: Mapped[str | None] = mapped_column(String(MAX_STATUS_NOTE_LENGTH))
+
+
+class OrderNotificationModel(UUIDPrimaryKey, CreatedAt, Base):
+    """A notice to the customer that the vehicle is ready. Append-only: the first one starts the storage."""
+
+    __tablename__ = "order_notifications"
+    __table_args__ = (CheckConstraint(_one_of("channel", NotificationChannel), name="channel"),)
+
+    order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    phone: Mapped[str] = mapped_column(String(MAX_PHONE_LENGTH))
+    notified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    notified_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+
+
+class PaymentModel(UUIDPrimaryKey, CreatedAt, Base):
+    """Money received for an order, in whole cents. Rows are never deleted: a payment is cancelled with a reason."""
+
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint(_one_of("method", PaymentMethod), name="method"),
+        CheckConstraint(f"amount_cents > 0 AND amount_cents <= {MAX_PAYMENT_CENTS}", name="amount_cents"),
+        CheckConstraint("(cancelled_at IS NULL) = (cancel_reason IS NULL)", name="cancellation"),
+    )
+
+    order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
+    method: Mapped[str] = mapped_column(String(20))
+    # 64 bits: the limit of a payment does not fit a 32-bit integer.
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str | None] = mapped_column(String(MAX_CANCEL_REASON_LENGTH))

@@ -1,7 +1,8 @@
-"""Service orders: the reception of a vehicle, its inventory, its damage diagram and its requested work.
+"""Service orders: the reception of a vehicle, its inventory, its damage diagram, its requested work,
+its status, the notices to the customer and the payments.
 
-Admin and staff use them. Orders and work items are never deleted (a work item is cancelled with a
-reason); a damage mark can be removed while its order is open.
+Admin and staff use them. Orders, work items and payments are never deleted (they are cancelled
+with a reason); a damage mark can be removed while its order is open.
 """
 
 from typing import Annotated
@@ -12,12 +13,16 @@ from fastapi import APIRouter, Depends, Query
 from app.modules.auth.infrastructure.dependencies import require_role
 from app.modules.orders.application.use_cases import (
     AddDamageMark,
+    AddPayment,
     AddWorkItem,
+    CancelPayment,
+    ChangeOrderStatus,
     ChangeWorkItemStatus,
     CreateOrder,
     GetOrder,
     ListInventoryConcepts,
     ListOrders,
+    RecordNotification,
     RemoveDamageMark,
     ReplaceInventory,
     UpdateDamageMark,
@@ -27,12 +32,16 @@ from app.modules.orders.application.use_cases import (
 from app.modules.orders.domain.order import OrderStatus
 from app.modules.orders.infrastructure.dependencies import (
     get_add_damage_mark,
+    get_add_payment,
     get_add_work_item,
+    get_cancel_payment,
+    get_change_order_status,
     get_change_work_item_status,
     get_create_order,
     get_get_order,
     get_list_inventory_concepts,
     get_list_orders,
+    get_record_notification,
     get_remove_damage_mark,
     get_replace_inventory,
     get_update_damage_mark,
@@ -45,10 +54,14 @@ from app.modules.orders.infrastructure.schemas import (
     DamageMarkUpdate,
     InventoryConceptList,
     InventoryReplace,
+    NotificationCreate,
     OrderCreate,
     OrderOut,
     OrderPage,
+    OrderStatusChange,
     OrderUpdate,
+    PaymentCancel,
+    PaymentCreate,
     WorkItemCreate,
     WorkItemOut,
     WorkItemStatusChange,
@@ -197,3 +210,48 @@ def change_work_item_status(
 ) -> WorkItemOut:
     """Move a work item forward, or cancel it with a reason. `done` and `cancelled` are final."""
     return WorkItemOut.from_domain(use_case(actor.id, order_id, item_id, body.status, body.reason))
+
+
+@router.post("/{order_id}/status", responses=problem_responses(404, 409))
+def change_order_status(
+    order_id: UUID,
+    body: OrderStatusChange,
+    actor: Actor,
+    use_case: Annotated[ChangeOrderStatus, Depends(get_change_order_status)],
+) -> OrderOut:
+    """Move the order in the workshop, deliver it or cancel it with a reason. Each move is a step of its timeline."""
+    return OrderOut.from_domain(use_case(actor.id, order_id, body.status, body.note))
+
+
+@router.post("/{order_id}/notifications", status_code=201, responses=problem_responses(404, 409))
+def record_notification(
+    order_id: UUID,
+    body: NotificationCreate,
+    actor: Actor,
+    use_case: Annotated[RecordNotification, Depends(get_record_notification)],
+) -> OrderOut:
+    """Write down that the customer was told the vehicle is ready. A `finished` order becomes `notified`."""
+    return OrderOut.from_domain(use_case(actor.id, order_id, body.to_command()))
+
+
+@router.post("/{order_id}/payments", status_code=201, responses=problem_responses(404, 409))
+def add_payment(
+    order_id: UUID,
+    body: PaymentCreate,
+    actor: Actor,
+    use_case: Annotated[AddPayment, Depends(get_add_payment)],
+) -> OrderOut:
+    """Receive money for the order. The caller is who received it."""
+    return OrderOut.from_domain(use_case(actor.id, order_id, body.to_command()))
+
+
+@router.post("/{order_id}/payments/{payment_id}/cancel", responses=problem_responses(404, 409))
+def cancel_payment(
+    order_id: UUID,
+    payment_id: UUID,
+    body: PaymentCancel,
+    actor: Actor,
+    use_case: Annotated[CancelPayment, Depends(get_cancel_payment)],
+) -> OrderOut:
+    """Cancel a payment written down by mistake, with the reason. It stays listed and no longer counts."""
+    return OrderOut.from_domain(use_case(actor.id, order_id, payment_id, body.reason))
