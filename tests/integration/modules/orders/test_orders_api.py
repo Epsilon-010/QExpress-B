@@ -665,7 +665,7 @@ def test_no_orders_route_deletes(admin_client: TestClient, vehicle: Vehicle, ses
     assert count(session, ServiceOrderModel) == 1
 
 
-def test_the_catalog_lists_the_seeded_concepts_by_section_subsection_and_position(admin_client: TestClient) -> None:
+def test_the_catalog_lists_the_seeded_concepts_in_the_order_of_the_paper_form(admin_client: TestClient) -> None:
     response = admin_client.get(CONCEPTS)
 
     body = response.json()
@@ -675,17 +675,13 @@ def test_the_catalog_lists_the_seeded_concepts_by_section_subsection_and_positio
     assert all(set(concept) == fields for concept in body["items"])
     assert all(UUID(concept["id"]).version == 4 for concept in body["items"])
     listed = [(c["position"], c["section"], c["subsection"], c["name"], c["value_type"]) for c in body["items"]]
-    # Sections left to right as on the form; in each one the concepts without subsection first.
-    rank = {"exterior": 0, "interior": 1, "accessory": 2}
-    seeded = [(position, *entry) for position, entry in enumerate(INVENTORY_CATALOG, start=1)]
-    assert listed == sorted(seeded, key=lambda concept: (rank[concept[1]], concept[2] or "", concept[0]))
-    assert [name for _, section, subsection, name, _ in listed if (section, subsection) == ("accessory", None)][-1] == (
-        "Otras"
-    )
+    # Column by column and top to bottom as on the paper form, also where a heading sits in the middle.
+    assert listed == [(position, *entry) for position, entry in enumerate(INVENTORY_CATALOG, start=1)]
 
 
 def test_the_seeded_catalog_is_the_one_the_code_declares(session: Session) -> None:
-    rows = session.scalars(select(InventoryConceptModel).order_by(InventoryConceptModel.position))
+    active = select(InventoryConceptModel).where(InventoryConceptModel.is_active)
+    rows = session.scalars(active.order_by(InventoryConceptModel.position))
 
     stored = [(row.position, row.section, row.subsection, row.name, row.value_type, row.is_active) for row in rows]
 
