@@ -628,7 +628,7 @@
         "type": "object"
       },
       "InventoryConceptList": {
-        "description": "The active catalog, by section, subsection and position.",
+        "description": "The active catalog, by section and position.",
         "properties": {
           "items": {
             "items": {
@@ -5119,7 +5119,7 @@
     },
     "/api/v1/inventory-concepts": {
       "get": {
-        "description": "The concepts of the yes/no inventory in use, by section, subsection and position.",
+        "description": "The concepts of the yes/no inventory in use, by section and position.",
         "operationId": "list_inventory_concepts_api_v1_inventory_concepts_get",
         "responses": {
           "200": {
