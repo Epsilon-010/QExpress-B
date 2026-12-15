@@ -12,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.shared.domain.phone import MAX_PHONE_LENGTH, PHONE_PATTERN
 
 _CONTROL = r"\x00-\x1f\x7f"
-REQUIRED_TEXT_PATTERN = rf"^[^{_CONTROL}]*[^\s{_CONTROL}][^{_CONTROL}]*$"
+# U+0085 is named apart: Pydantic's regex counts it as a blank and JSON Schema (ECMA 262) does not.
+_BLANK = r"\s\x85"
+REQUIRED_TEXT_PATTERN = rf"^[^{_CONTROL}]*[^{_BLANK}{_CONTROL}][^{_CONTROL}]*$"
 OPTIONAL_TEXT_PATTERN = rf"^[^{_CONTROL}]*$"
 
 MAX_SEARCH_LENGTH = 100

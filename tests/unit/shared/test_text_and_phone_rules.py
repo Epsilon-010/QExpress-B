@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -5,6 +7,7 @@ from hypothesis import strategies as st
 from app.shared.domain.errors import InvalidValueError
 from app.shared.domain.phone import InvalidPhoneError, normalize_optional_phone, normalize_phone
 from app.shared.domain.text import optional_text, required_text
+from app.shared.infrastructure.http.fields import REQUIRED_TEXT_PATTERN
 
 padding = st.text(" \t\n", max_size=3)
 
@@ -78,3 +81,14 @@ def test_blank_optional_text_is_no_value(raw: str) -> None:
 def test_optional_text_that_is_not_blank_follows_the_text_rule(raw: str) -> None:
     with pytest.raises(InvalidLabelError):
         optional_text(raw, 10, InvalidLabelError)
+
+
+def test_the_required_text_pattern_refuses_the_next_line_character_in_every_regex_dialect() -> None:
+    # Pydantic counts U+0085 as a blank and JSON Schema (ECMA 262) does not: a client reading the
+    # published pattern must not be told that a text made only of it is accepted.
+    narrow_blanks = re.compile(REQUIRED_TEXT_PATTERN, re.ASCII)
+
+    assert narrow_blanks.fullmatch("\u0085") is None
+    assert narrow_blanks.fullmatch(" \u0085 ") is None
+    assert narrow_blanks.fullmatch("Customer 1") is not None
+    assert narrow_blanks.fullmatch("a\u0085b") is not None
