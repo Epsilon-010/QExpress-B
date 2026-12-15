@@ -1113,7 +1113,7 @@
         "type": "object"
       },
       "OrderOut": {
-        "description": "`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first.\n\n`work_items` go by `position` and `totals` adds them by kind. `notifications` and `payments` go\noldest first; `storage` and `balance` are computed on every read.",
+        "description": "`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first.\n\n`work_items` go by `position` and `totals` adds them by kind. `notifications` and `payments` go\noldest first; `storage` and `balance` are computed on every read. `tracking_link` is null\nuntil it is generated.",
         "properties": {
           "advisor_id": {
             "format": "uuid",
@@ -1292,6 +1292,16 @@
             ],
             "title": "Tower"
           },
+          "tracking_link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackingLinkOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "vehicle": {
             "$ref": "#/components/schemas/VehicleSummary"
           },
@@ -1330,6 +1340,7 @@
           "payments",
           "payment_method",
           "balance",
+          "tracking_link",
           "created_at"
         ],
         "title": "OrderOut",
@@ -1794,6 +1805,213 @@
         ],
         "title": "Subsection",
         "type": "string"
+      },
+      "TrackedDamageOut": {
+        "description": "A damage the vehicle already had. `x` and `y` are its position on the view, from 0 to 1.",
+        "properties": {
+          "damage_type": {
+            "$ref": "#/components/schemas/DamageType"
+          },
+          "view": {
+            "$ref": "#/components/schemas/DamageView"
+          },
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "view",
+          "x",
+          "y",
+          "damage_type"
+        ],
+        "title": "TrackedDamageOut",
+        "type": "object"
+      },
+      "TrackedOrderOut": {
+        "description": "The state of one order for its customer: no prices, payments, notes, ids or names of people.",
+        "properties": {
+          "damage": {
+            "items": {
+              "$ref": "#/components/schemas/TrackedDamageOut"
+            },
+            "title": "Damage",
+            "type": "array"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "folio_number": {
+            "title": "Folio Number",
+            "type": "integer"
+          },
+          "promised_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promised At"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/TrackedStepOut"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
+          "vehicle": {
+            "$ref": "#/components/schemas/TrackedVehicleOut"
+          },
+          "work": {
+            "items": {
+              "$ref": "#/components/schemas/TrackedWorkOut"
+            },
+            "title": "Work",
+            "type": "array"
+          }
+        },
+        "required": [
+          "folio_number",
+          "status",
+          "received_at",
+          "promised_at",
+          "delivered_at",
+          "vehicle",
+          "work",
+          "damage",
+          "timeline"
+        ],
+        "title": "TrackedOrderOut",
+        "type": "object"
+      },
+      "TrackedStepOut": {
+        "properties": {
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          }
+        },
+        "required": [
+          "status",
+          "changed_at"
+        ],
+        "title": "TrackedStepOut",
+        "type": "object"
+      },
+      "TrackedVehicleOut": {
+        "properties": {
+          "brand": {
+            "title": "Brand",
+            "type": "string"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "plates": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plates"
+          }
+        },
+        "required": [
+          "brand",
+          "model",
+          "color",
+          "plates"
+        ],
+        "title": "TrackedVehicleOut",
+        "type": "object"
+      },
+      "TrackedWorkOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          }
+        },
+        "required": [
+          "description",
+          "status"
+        ],
+        "title": "TrackedWorkOut",
+        "type": "object"
+      },
+      "TrackingLinkOut": {
+        "description": "The private link of the customer: `message` is ready to send and already has the `url`.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "message",
+          "created_at"
+        ],
+        "title": "TrackingLinkOut",
+        "type": "object"
       },
       "UserCreate": {
         "additionalProperties": false,
@@ -8631,6 +8849,258 @@
         ]
       }
     },
+    "/api/v1/orders/{order_id}/tracking-link": {
+      "post": {
+        "description": "Give the order a new private link for the customer. The link it had stops working at once.",
+        "operationId": "generate_tracking_link_api_v1_orders__order_id__tracking_link_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not authenticated, or the session is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The role of the caller does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The resource does not exist"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "loc": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "title": "Loc",
+                            "type": "array"
+                          },
+                          "msg": {
+                            "title": "Msg",
+                            "type": "string"
+                          },
+                          "type": {
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "loc",
+                          "msg",
+                          "type"
+                        ],
+                        "title": "FieldError",
+                        "type": "object"
+                      },
+                      "title": "Errors",
+                      "type": "array"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail",
+                    "errors"
+                  ],
+                  "title": "ValidationProblem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Client error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Generate Tracking Link",
+        "tags": [
+          "orders"
+        ]
+      }
+    },
     "/api/v1/orders/{order_id}/work-items": {
       "post": {
         "description": "Add a line to the requested work. It starts as `pending`, in the next position of its order.",
@@ -9539,6 +10009,217 @@
         "summary": "Change Work Item Status",
         "tags": [
           "orders"
+        ]
+      }
+    },
+    "/api/v1/tracking/{token}": {
+      "get": {
+        "description": "The order of a private link, read only. An unknown token and a replaced one get the same 404.",
+        "operationId": "view_tracked_order_api_v1_tracking__token__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackedOrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The resource does not exist"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "loc": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "title": "Loc",
+                            "type": "array"
+                          },
+                          "msg": {
+                            "title": "Msg",
+                            "type": "string"
+                          },
+                          "type": {
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "loc",
+                          "msg",
+                          "type"
+                        ],
+                        "title": "FieldError",
+                        "type": "object"
+                      },
+                      "title": "Errors",
+                      "type": "array"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail",
+                    "errors"
+                  ],
+                  "title": "ValidationProblem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too many attempts"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Client error"
+          }
+        },
+        "summary": "View Tracked Order",
+        "tags": [
+          "tracking"
         ]
       }
     },
