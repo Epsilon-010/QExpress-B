@@ -15,7 +15,9 @@ from app.modules.customers.domain.errors import CustomerNotFoundError
 from app.modules.orders.domain.damage import DamageMark
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem
+from app.modules.orders.domain.notification import OrderNotification
 from app.modules.orders.domain.order import OrderQuery, ServiceOrder, StatusChange
+from app.modules.orders.domain.payment import Payment
 from app.modules.orders.domain.work import WorkItem
 from app.modules.users.domain.errors import EmailAlreadyInUseError
 from app.modules.users.domain.user import Role, User
@@ -286,6 +288,8 @@ class InMemoryOrders:
         self.inventories: dict[UUID, list[InventoryItem]] = {}
         self.marks: dict[UUID, DamageMark] = {}
         self.work: dict[UUID, WorkItem] = {}
+        self.notices: dict[UUID, OrderNotification] = {}
+        self.paid: dict[UUID, Payment] = {}
         self.locked: list[UUID] = []
         self.folio_requests = 0
 
@@ -300,6 +304,9 @@ class InMemoryOrders:
 
     def update(self, order: ServiceOrder) -> None:
         self.rows[order.id] = order
+
+    def update_status(self, order: ServiceOrder) -> None:
+        self.rows[order.id] = replace(self.rows[order.id], status=order.status, delivered_at=order.delivered_at)
 
     def get(self, order_id: UUID) -> ServiceOrder | None:
         return self.rows.get(order_id)
@@ -361,6 +368,33 @@ class InMemoryOrders:
 
     def update_work_item(self, item: WorkItem) -> None:
         self.work[item.id] = item
+
+    def notifications(self, order_id: UUID) -> list[OrderNotification]:
+        notices = [notice for notice in self.notices.values() if notice.order_id == order_id]
+        return sorted(notices, key=lambda notice: (notice.notified_at, notice.created_at))
+
+    def count_notifications(self, order_id: UUID) -> int:
+        return len(self.notifications(order_id))
+
+    def add_notification(self, notification: OrderNotification) -> None:
+        self.notices[notification.id] = notification
+
+    def payments(self, order_id: UUID) -> list[Payment]:
+        payments = [payment for payment in self.paid.values() if payment.order_id == order_id]
+        return sorted(payments, key=lambda payment: (payment.paid_at, payment.created_at))
+
+    def count_payments(self, order_id: UUID) -> int:
+        return len(self.payments(order_id))
+
+    def get_payment(self, order_id: UUID, payment_id: UUID) -> Payment | None:
+        payment = self.paid.get(payment_id)
+        return payment if payment is not None and payment.order_id == order_id else None
+
+    def add_payment(self, payment: Payment) -> None:
+        self.paid[payment.id] = payment
+
+    def update_payment(self, payment: Payment) -> None:
+        self.paid[payment.id] = payment
 
 
 class InMemoryInventoryCatalog:

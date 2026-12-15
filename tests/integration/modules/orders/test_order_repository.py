@@ -86,6 +86,7 @@ class World:
             "color_tag": None,
             "notify_phone": None,
             "notes": None,
+            "payment_method": None,
             "created_at": RECEIVED,
         } | fields
         return ServiceOrder(id=uuid4(), folio_number=folio_number, **values)  # type: ignore[arg-type]  # known fields
@@ -200,7 +201,7 @@ def test_the_database_refuses_orders_that_break_its_rules(world: World, session:
         with pytest.raises(IntegrityError, match=constraint):
             world.orders.add(world.order(1, **fields))
         session.rollback()
-    for column, value in (("status", "lost"), ("fuel_level", "2/4"), ("folio_number", 0)):
+    for column, value in (("status", "lost"), ("fuel_level", "2/4"), ("folio_number", 0), ("payment_method", "check")):
         values = {"folio_number": 1, "status": "received", "received_at": RECEIVED} | {column: value}
         session.add(
             ServiceOrderModel(

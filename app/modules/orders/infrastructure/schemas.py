@@ -9,10 +9,14 @@ from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StrictBoo
 from app.modules.customers.domain.customer import Customer
 from app.modules.orders.application.use_cases import (
     AddDamageMarkCommand,
+    AddPaymentCommand,
     AddWorkItemCommand,
     CreateOrderCommand,
+    NotificationLine,
     OrderDetail,
     OrderSummary,
+    PaymentLine,
+    RecordNotificationCommand,
     TimelineStep,
     Unchanged,
     UpdateDamageMarkCommand,
@@ -30,14 +34,17 @@ from app.modules.orders.domain.inventory import (
     Subsection,
     ValueType,
 )
+from app.modules.orders.domain.notification import NotificationChannel, StorageCharge
 from app.modules.orders.domain.order import (
     MAX_COLOR_TAG_LENGTH,
     MAX_NOTES_LENGTH,
     MAX_ODOMETER_KM,
+    MAX_STATUS_NOTE_LENGTH,
     MAX_TOWER_LENGTH,
     FuelLevel,
     OrderStatus,
 )
+from app.modules.orders.domain.payment import MAX_PAYMENT_CENTS, Balance, PaymentMethod
 from app.modules.orders.domain.work import (
     MAX_CANCEL_REASON_LENGTH,
     MAX_QUANTITY,
@@ -49,7 +56,13 @@ from app.modules.orders.domain.work import (
 )
 from app.modules.vehicles.domain.vehicle import Vehicle
 from app.shared.domain.pagination import Page
-from app.shared.infrastructure.http.fields import OPTIONAL_TEXT_PATTERN, REQUIRED_TEXT_PATTERN, Input, OptionalPhone
+from app.shared.infrastructure.http.fields import (
+    OPTIONAL_TEXT_PATTERN,
+    REQUIRED_TEXT_PATTERN,
+    Input,
+    OptionalPhone,
+    Phone,
+)
 
 # Far more than the catalog holds; a bound keeps a request from carrying an endless list.
 MAX_INVENTORY_ITEMS = 500
@@ -60,6 +73,8 @@ Moment = Annotated[AwareDatetime, Field(json_schema_extra={"pattern": "^(?!0001-
 OdometerKm = Annotated[int, Field(ge=0, le=MAX_ODOMETER_KM)]
 # The marks of the gauge (`FuelLevel`); the empty string is how a form says "not written down".
 FuelLevelText = Literal["1/4", "1/2", "3/4", "1/1", ""]
+# The forms of payment (`PaymentMethod`); the empty string is how a form says "not written down".
+PaymentMethodText = Literal["cash", "card", "transfer", "other", ""]
 Tower = Annotated[str, Field(max_length=MAX_TOWER_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
 ColorTag = Annotated[str, Field(max_length=MAX_COLOR_TAG_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
 Notes = Annotated[str, Field(max_length=MAX_NOTES_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
@@ -87,6 +102,9 @@ Quantity = Annotated[int, Field(ge=1, le=MAX_QUANTITY), BeforeValidator(_json_nu
 # Money in whole cents, never a fraction of one.
 UnitPriceCents = Annotated[int, Field(ge=0, le=MAX_UNIT_PRICE_CENTS), BeforeValidator(_json_number)]
 CancelReason = Annotated[str, Field(min_length=1, max_length=MAX_CANCEL_REASON_LENGTH, pattern=REQUIRED_TEXT_PATTERN)]
+StatusNote = Annotated[str, Field(min_length=1, max_length=MAX_STATUS_NOTE_LENGTH, pattern=REQUIRED_TEXT_PATTERN)]
+# Money in whole cents, never a fraction of one; a payment of nothing is no payment.
+AmountCents = Annotated[int, Field(ge=1, le=MAX_PAYMENT_CENTS), BeforeValidator(_json_number)]
 
 
 class OrderCreate(Input):
@@ -106,6 +124,7 @@ class OrderCreate(Input):
     color_tag: ColorTag | None = None
     notify_phone: OptionalPhone | None = None
     notes: Notes | None = None
+    payment_method: PaymentMethodText | None = None
 
     def to_command(self) -> CreateOrderCommand:
         return CreateOrderCommand(
@@ -119,13 +138,15 @@ class OrderCreate(Input):
             color_tag=self.color_tag,
             notify_phone=self.notify_phone,
             notes=self.notes,
+            payment_method=self.payment_method,
         )
 
 
 class OrderUpdate(Input):
     """Send only the fields to change; a missing or null field is left as it is.
 
-    An empty string clears the fuel level, the tower, the color tag, the phone to notify or the notes.
+    An empty string clears the fuel level, the tower, the color tag, the phone to notify, the notes
+    or the payment method.
     The promised date and the odometer can be changed but not cleared; a promised date before the
     reception is a 409.
     """
@@ -137,6 +158,7 @@ class OrderUpdate(Input):
     color_tag: ColorTag | None = None
     notify_phone: OptionalPhone | None = None
     notes: Notes | None = None
+    payment_method: PaymentMethodText | None = None
 
     def to_command(self) -> UpdateOrderCommand:
         return UpdateOrderCommand(
@@ -147,6 +169,147 @@ class OrderUpdate(Input):
             color_tag=self.color_tag,
             notify_phone=self.notify_phone,
             notes=self.notes,
+            payment_method=self.payment_method,
+        )
+
+
+class OrderStatusChange(Input):
+    """Among `received`, `diagnosing`, `awaiting_approval`, `in_progress` and `finished` an order
+    moves to any other of them, forward or back. `delivered` is reached only from `finished` or
+    `notified`, and `notified` only by recording a notice, never here. An order that is not
+    delivered is cancelled with a `note`, which is the reason. `delivered` and `cancelled` are final.
+
+    Any move may carry a `note`. A move that is not allowed and a cancellation without note are a 409.
+    """
+
+    status: OrderStatus
+    note: StatusNote | None = None
+
+
+class NotificationCreate(Input):
+    """A notice to the customer that the vehicle is ready; only a `finished` or `notified` order takes one (409).
+
+    `phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is
+    now when missing; it cannot be before the reception nor in the future (409). An order holds a
+    limited number of notices (409 beyond it).
+    """
+
+    channel: NotificationChannel
+    phone: Phone | None = None
+    notified_at: Moment | None = None
+
+    def to_command(self) -> RecordNotificationCommand:
+        return RecordNotificationCommand(channel=self.channel, phone=self.phone, notified_at=self.notified_at)
+
+
+class PaymentCreate(Input):
+    """Money received for the order, in whole cents. A cancelled order takes no payments (409).
+
+    `paid_at` is now when missing and cannot be in the future (409). An order holds a limited
+    number of payments, cancelled ones included (409 beyond it).
+    """
+
+    method: PaymentMethod
+    amount_cents: AmountCents
+    paid_at: Moment | None = None
+
+    def to_command(self) -> AddPaymentCommand:
+        return AddPaymentCommand(method=self.method, amount_cents=self.amount_cents, paid_at=self.paid_at)
+
+
+class PaymentCancel(Input):
+    """Why the payment is cancelled. A payment is cancelled once (409 after that) and never deleted."""
+
+    reason: CancelReason
+
+
+class NotificationOut(BaseModel):
+    id: UUID
+    channel: NotificationChannel
+    phone: str
+    notified_at: datetime
+    notified_by: UUID
+    notified_by_name: str
+
+    @classmethod
+    def from_domain(cls, line: NotificationLine) -> Self:
+        notification = line.notification
+        return cls(
+            id=notification.id,
+            channel=notification.channel,
+            phone=notification.phone,
+            notified_at=notification.notified_at,
+            notified_by=notification.notified_by,
+            notified_by_name=line.notified_by_name,
+        )
+
+
+class StorageOut(BaseModel):
+    """The storage of a vehicle that is not picked up, computed on every read and never stored.
+
+    `free_until` is three days after the first notice (null without a notice). Each day that
+    starts after it is charged, up to the delivery, the cancellation or, for a vehicle still in
+    the workshop, now.
+    """
+
+    free_until: datetime | None
+    days_charged: int
+    fee_cents: int
+
+    @classmethod
+    def from_domain(cls, storage: StorageCharge) -> Self:
+        return cls(free_until=storage.free_until, days_charged=storage.days_charged, fee_cents=storage.fee_cents)
+
+
+class PaymentOut(BaseModel):
+    """`cancelled_at` and `cancel_reason` come together, only on a cancelled payment."""
+
+    id: UUID
+    method: PaymentMethod
+    amount_cents: int
+    paid_at: datetime
+    received_by: UUID
+    received_by_name: str
+    cancelled_at: datetime | None
+    cancel_reason: str | None
+
+    @classmethod
+    def from_domain(cls, line: PaymentLine) -> Self:
+        payment = line.payment
+        return cls(
+            id=payment.id,
+            method=payment.method,
+            amount_cents=payment.amount_cents,
+            paid_at=payment.paid_at,
+            received_by=payment.received_by,
+            received_by_name=line.received_by_name,
+            cancelled_at=payment.cancelled_at,
+            cancel_reason=payment.cancel_reason,
+        )
+
+
+class BalanceOut(BaseModel):
+    """What the order costs and what was paid, in cents.
+
+    `work_cents` is the total of the work, `charged_cents` adds the storage to it, `paid_cents`
+    adds the payments that are not cancelled and `due_cents` is what is left: negative when the
+    customer paid more.
+    """
+
+    work_cents: int
+    storage_cents: int
+    charged_cents: int
+    paid_cents: int
+    due_cents: int
+
+    @classmethod
+    def from_domain(cls, balance: Balance) -> Self:
+        return cls(
+            work_cents=balance.work_cents,
+            storage_cents=balance.storage_cents,
+            charged_cents=balance.charged_cents,
+            paid_cents=balance.paid_cents,
+            due_cents=balance.due_cents,
         )
 
 
@@ -434,7 +597,8 @@ class StatusChangeOut(BaseModel):
 class OrderOut(BaseModel):
     """`inventory` follows the order of the catalog; `damage_marks` and `status_history` go oldest first.
 
-    `work_items` go by `position` and `totals` adds them by kind.
+    `work_items` go by `position` and `totals` adds them by kind. `notifications` and `payments` go
+    oldest first; `storage` and `balance` are computed on every read.
     """
 
     id: UUID
@@ -458,6 +622,11 @@ class OrderOut(BaseModel):
     work_items: list[WorkItemOut]
     totals: OrderTotalsOut
     status_history: list[StatusChangeOut]
+    notifications: list[NotificationOut]
+    storage: StorageOut
+    payments: list[PaymentOut]
+    payment_method: PaymentMethod | None
+    balance: BalanceOut
     created_at: datetime
 
     @classmethod
@@ -485,6 +654,11 @@ class OrderOut(BaseModel):
             work_items=[WorkItemOut.from_domain(line) for line in detail.work_items],
             totals=OrderTotalsOut.from_domain(detail.totals),
             status_history=[StatusChangeOut.from_domain(step) for step in detail.history],
+            notifications=[NotificationOut.from_domain(line) for line in detail.notifications],
+            storage=StorageOut.from_domain(detail.storage),
+            payments=[PaymentOut.from_domain(line) for line in detail.payments],
+            payment_method=order.payment_method,
+            balance=BalanceOut.from_domain(detail.balance),
             created_at=order.created_at,
         )
 

@@ -9,14 +9,18 @@ from sqlalchemy.orm import Session
 from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
 from app.modules.orders.domain.errors import FolioAlreadyTakenError
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
+from app.modules.orders.domain.notification import NotificationChannel, OrderNotification
 from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.domain.payment import Payment, PaymentMethod
 from app.modules.orders.domain.work import WorkItem, WorkKind, WorkStatus
 from app.modules.orders.infrastructure.models import (
     InventoryConceptModel,
     OrderDamageMarkModel,
     OrderInventoryItemModel,
+    OrderNotificationModel,
     OrderStatusHistoryModel,
     OrderWorkItemModel,
+    PaymentModel,
     ServiceOrderModel,
 )
 from app.shared.domain.pagination import Page
@@ -50,6 +54,7 @@ def _to_order(model: ServiceOrderModel) -> ServiceOrder:
         color_tag=model.color_tag,
         notify_phone=model.notify_phone,
         notes=model.notes,
+        payment_method=PaymentMethod(model.payment_method) if model.payment_method else None,
         created_at=model.created_at.astimezone(UTC),
     )
 
@@ -96,6 +101,32 @@ def _to_work_item(model: OrderWorkItemModel) -> WorkItem:
         status=WorkStatus(model.status),
         worker_id=model.worker_id,
         position=model.position,
+        cancel_reason=model.cancel_reason,
+        created_at=model.created_at.astimezone(UTC),
+    )
+
+
+def _to_notification(model: OrderNotificationModel) -> OrderNotification:
+    return OrderNotification(
+        id=model.id,
+        order_id=model.order_id,
+        channel=NotificationChannel(model.channel),
+        phone=model.phone,
+        notified_at=model.notified_at.astimezone(UTC),
+        notified_by=model.notified_by,
+        created_at=model.created_at.astimezone(UTC),
+    )
+
+
+def _to_payment(model: PaymentModel) -> Payment:
+    return Payment(
+        id=model.id,
+        order_id=model.order_id,
+        method=PaymentMethod(model.method),
+        amount_cents=model.amount_cents,
+        paid_at=model.paid_at.astimezone(UTC),
+        received_by=model.received_by,
+        cancelled_at=model.cancelled_at.astimezone(UTC) if model.cancelled_at else None,
         cancel_reason=model.cancel_reason,
         created_at=model.created_at.astimezone(UTC),
     )
@@ -171,6 +202,7 @@ class SqlAlchemyOrderRepository:
                 color_tag=order.color_tag,
                 notify_phone=order.notify_phone,
                 notes=order.notes,
+                payment_method=order.payment_method.value if order.payment_method else None,
                 created_at=order.created_at,
             )
         )
@@ -191,6 +223,14 @@ class SqlAlchemyOrderRepository:
         model.color_tag = order.color_tag
         model.notify_phone = order.notify_phone
         model.notes = order.notes
+        model.payment_method = order.payment_method.value if order.payment_method else None
+        self._session.flush()
+
+    def update_status(self, order: ServiceOrder) -> None:
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order.id))
+        assert model is not None, "update_status() is called for an order that was just read"
+        model.status = order.status.value
+        model.delivered_at = order.delivered_at
         self._session.flush()
 
     def get(self, order_id: UUID) -> ServiceOrder | None:
@@ -356,6 +396,77 @@ class SqlAlchemyOrderRepository:
         model.status = item.status.value
         model.worker_id = item.worker_id
         model.cancel_reason = item.cancel_reason
+        self._session.flush()
+
+    def notifications(self, order_id: UUID) -> list[OrderNotification]:
+        statement = (
+            select(OrderNotificationModel)
+            .where(OrderNotificationModel.order_id == order_id)
+            .order_by(OrderNotificationModel.notified_at, OrderNotificationModel.created_at, OrderNotificationModel.id)
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_notification(model) for model in rows]
+
+    def count_notifications(self, order_id: UUID) -> int:
+        statement = select(func.count()).select_from(OrderNotificationModel)
+        return self._session.scalar(statement.where(OrderNotificationModel.order_id == order_id)) or 0
+
+    def add_notification(self, notification: OrderNotification) -> None:
+        self._session.add(
+            OrderNotificationModel(
+                id=notification.id,
+                order_id=notification.order_id,
+                channel=notification.channel.value,
+                phone=notification.phone,
+                notified_at=notification.notified_at,
+                notified_by=notification.notified_by,
+                created_at=notification.created_at,
+            )
+        )
+        self._session.flush()
+
+    def _payment_row(self, payment_id: UUID) -> PaymentModel | None:
+        statement = select(PaymentModel).where(PaymentModel.id == payment_id)
+        return self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+
+    def payments(self, order_id: UUID) -> list[Payment]:
+        statement = (
+            select(PaymentModel)
+            .where(PaymentModel.order_id == order_id)
+            .order_by(PaymentModel.paid_at, PaymentModel.created_at, PaymentModel.id)
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_payment(model) for model in rows]
+
+    def count_payments(self, order_id: UUID) -> int:
+        statement = select(func.count()).select_from(PaymentModel)
+        return self._session.scalar(statement.where(PaymentModel.order_id == order_id)) or 0
+
+    def get_payment(self, order_id: UUID, payment_id: UUID) -> Payment | None:
+        model = self._payment_row(payment_id)
+        return _to_payment(model) if model is not None and model.order_id == order_id else None
+
+    def add_payment(self, payment: Payment) -> None:
+        self._session.add(
+            PaymentModel(
+                id=payment.id,
+                order_id=payment.order_id,
+                method=payment.method.value,
+                amount_cents=payment.amount_cents,
+                paid_at=payment.paid_at,
+                received_by=payment.received_by,
+                cancelled_at=payment.cancelled_at,
+                cancel_reason=payment.cancel_reason,
+                created_at=payment.created_at,
+            )
+        )
+        self._session.flush()
+
+    def update_payment(self, payment: Payment) -> None:
+        model = self._payment_row(payment.id)
+        assert model is not None, "update_payment() is called for a payment that was just read"
+        model.cancelled_at = payment.cancelled_at
+        model.cancel_reason = payment.cancel_reason
         self._session.flush()
 
 

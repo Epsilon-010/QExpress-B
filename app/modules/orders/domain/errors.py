@@ -69,6 +69,26 @@ class InvalidCancelReasonError(InvalidValueError):
     detail = "Invalid cancel reason"
 
 
+class InvalidStatusNoteError(InvalidValueError):
+    detail = "Invalid status note"
+
+
+class InvalidPaymentMethodError(InvalidValueError):
+    detail = "Invalid payment method"
+
+
+class InvalidNoticeDateError(InvalidValueError):
+    detail = "Invalid notice date"
+
+
+class InvalidPaymentDateError(InvalidValueError):
+    detail = "Invalid payment date"
+
+
+class InvalidPaymentAmountError(InvalidValueError):
+    detail = "Invalid payment amount"
+
+
 class OrderNotFoundError(NotFoundError):
     detail = "Order not found"
 
@@ -79,6 +99,10 @@ class DamageMarkNotFoundError(NotFoundError):
 
 class WorkItemNotFoundError(NotFoundError):
     detail = "Work item not found"
+
+
+class PaymentNotFoundError(NotFoundError):
+    detail = "Payment not found"
 
 
 class TooManyWorkItemsError(ConflictError):
@@ -123,3 +147,39 @@ class FolioAlreadyTakenError(ConflictError):
 
 class OrderClosedError(ConflictError):
     detail = "A cancelled or delivered order cannot be edited"
+
+
+class OrderStatusChangeNotAllowedError(ConflictError):
+    detail = "That status change is not allowed"
+
+
+class NoticeBeforeFinishedError(ConflictError):
+    detail = "The customer is notified once the work is finished"
+
+
+class NoticeOutsideStayError(ConflictError):
+    """A conflict, not an invalid value: the date is fine by itself and wrong only for that order."""
+
+    detail = "The notice date is outside the stay of the vehicle"
+
+
+class TooManyNotificationsError(ConflictError):
+    detail = "This order already has the most notices allowed"
+
+
+class OrderCancelledError(ConflictError):
+    detail = "A cancelled order takes no payments"
+
+
+class PaymentInFutureError(ConflictError):
+    """A conflict, not an invalid value: the date is fine by itself and wrong only next to the clock."""
+
+    detail = "The payment date cannot be in the future"
+
+
+class TooManyPaymentsError(ConflictError):
+    detail = "This order already has the most payments allowed"
+
+
+class PaymentAlreadyCancelledError(ConflictError):
+    detail = "That payment is already cancelled"

@@ -50,9 +50,9 @@ list, create, read and update routes and no delete: a worker is deactivated with
 
 ## Service orders
 
-`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Orders and work items
-are never deleted (a work item is cancelled with a reason); only a damage mark can be removed, and
-what it was stays in the audit trail.
+`/api/v1/orders` and `/api/v1/inventory-concepts` are open to admin and staff. Orders, work items
+and payments are never deleted (they are cancelled with a reason); only a damage mark can be
+removed, and what it was stays in the audit trail.
 
 - `POST /orders` receives a vehicle: `customer_id` and `vehicle_id` are required and the vehicle has to
   belong to that customer (409 otherwise; 404 when either does not exist). The caller becomes the
@@ -63,9 +63,11 @@ what it was stays in the audit trail.
 - `fuel_level` is one of `"1/4"`, `"1/2"`, `"3/4"`, `"1/1"`, stored as that text. `odometer_km` is an
   integer from 0 to 9,999,999. `promised_at` cannot be before `received_at` (409).
 - `PATCH /orders/{id}` changes `promised_at`, `odometer_km`, `fuel_level`, `tower`, `color_tag`,
-  `notify_phone` and `notes`, with the same convention as the catalogs (an empty string clears the
-  fuel level and the text fields). Status, customer, vehicle and folio are not editable there, and a
-  delivered or cancelled order answers 409.
+  `notify_phone`, `notes` and `payment_method`, with the same convention as the catalogs (an empty
+  string clears the fuel level, the payment method and the text fields). Status, customer, vehicle
+  and folio are not editable there, and a delivered or cancelled order answers 409.
+- `payment_method` is the form of payment written on the paper form: `cash`, `card`, `transfer` or
+  `other`. It is optional on `POST /orders` too and says nothing about what was actually paid.
 - `GET /inventory-concepts` lists the yes/no inventory of the paper form. The catalog is filled by
   the migrations and mirrored in `app/modules/orders/domain/inventory_catalog.py`; it has no screen.
 - `PUT /orders/{id}/inventory` takes `{"items": [{"concept_id", "present", "note"}]}` and replaces
@@ -74,8 +76,9 @@ what it was stays in the audit trail.
 - `GET /orders` is paged like the catalogs and newest first; it takes `q` (folio number, part of
   the customer's name or of the plates), `status`, `customer_id` and `vehicle_id`. `GET /orders/{id}`
   adds the customer and vehicle summaries, the advisor's name, the inventory, the damage marks
-  (`damage_marks`, oldest first), the requested work (`work_items`, by `position`), its `totals`
-  and the timeline.
+  (`damage_marks`, oldest first), the requested work (`work_items`, by `position`), its `totals`,
+  the timeline (`status_history`), the notices (`notifications`), the `storage`, the `payments` and
+  the `balance`.
 - `POST /orders/{id}/damage-marks` takes `{"view", "x", "y", "damage_type", "note"}` and marks a
   damage the vehicle already has on one of the five views of the car (`left`, `right`, `top`,
   `front`, `rear`). `x` and `y` are the position on that view, from 0 to 1, so the mark can be drawn
@@ -110,6 +113,47 @@ what it was stays in the audit trail.
 - Every create, update, inventory replacement and change to a damage mark or to a work item writes
   its audit entry, with the order id, in the same transaction. For a work item the action is
   `create`, `update`, `assign` (a change of worker alone), `status_change` or `cancel`.
+
+### Status, notices and payments
+
+These four routes answer with the whole order and take its row lock, so two requests on one order
+wait for each other. An unknown order answers 404.
+
+- `POST /orders/{id}/status` takes `{"status", "note"}`. Among `received`, `diagnosing`,
+  `awaiting_approval`, `in_progress` and `finished` an order moves to any other of them, forward or
+  back. `delivered` is reached only from `finished` or `notified` and dates `delivered_at` with the
+  clock. An order that is not delivered is cancelled with a `note`, which is the reason.
+  `delivered` and `cancelled` are final, and `notified` is never asked for here. The same status
+  and any other move answer 409 ("That status change is not allowed"); a cancellation without note
+  answers 409 ("A reason is needed to cancel"). `note` is optional on the other moves (300
+  characters). Each move writes one step of the timeline and one audit entry (`status_change`, or
+  `cancel`).
+- `POST /orders/{id}/notifications` takes `{"channel", "phone", "notified_at"}` and writes down that
+  the customer was told the vehicle is ready (201). `channel` is `call` or `message`. `phone` is the
+  `notify_phone` of the order, or the customer's phone, when missing. `notified_at` is now when
+  missing and cannot be before `received_at` nor in the future (409). Only a `finished` or
+  `notified` order takes a notice (409 otherwise); the notice of a `finished` order moves it to
+  `notified`, with its step of the timeline. An order holds at most 50 notices (409 beyond that).
+  The audit trail gets a `create` of `order_notification` and, when the order moved, its
+  `status_change`.
+- `storage` is `{"free_until", "days_charged", "fee_cents"}`: three free days after the first
+  notice (the earliest `notified_at`), then 15,000 cents for each day that starts, up to
+  `delivered_at`, to the cancellation or, for a vehicle still in the workshop, to now. Without a
+  notice it is `null`, 0 and 0. It is computed on every read from constants in
+  `app/modules/orders/domain/notification.py` and never stored.
+- `POST /orders/{id}/payments` takes `{"method", "amount_cents", "paid_at"}` (201). `method` is
+  `cash`, `card`, `transfer` or `other`; `amount_cents` is money in whole cents, from 1 to
+  9,999,999,999; `paid_at` is now when missing and cannot be in the future (409). Any order that is
+  not cancelled takes payments, delivered ones included (409 for a cancelled one). An order holds at
+  most 100 payments, cancelled ones included (409 beyond that). The caller is `received_by`.
+- `POST /orders/{id}/payments/{payment_id}/cancel` takes `{"reason"}` (300 characters) and cancels
+  a payment in any status of its order: it stays listed with `cancelled_at` and `cancel_reason` and
+  no longer counts. A payment of another order answers 404 and one already cancelled 409. There is
+  no route to delete a payment.
+- `balance` is `{"work_cents", "storage_cents", "charged_cents", "paid_cents", "due_cents"}`:
+  `work_cents` is `totals.total_cents`, `charged_cents` adds the storage, `paid_cents` adds the
+  payments that are not cancelled and `due_cents` is what is left (negative when overpaid).
+  Delivering an order does not need a balance of zero.
 
 ## Commands
 
