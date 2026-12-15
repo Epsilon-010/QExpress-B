@@ -13,7 +13,7 @@ from tests.integration.modules.support import audit_rows
 
 def test_an_entry_is_stored_with_its_changes_as_json(session: Session, admin: User) -> None:
     trail = build_audit_trail(session)
-    entity, order = uuid4(), uuid4()
+    entity = uuid4()
 
     entry = trail.record(
         actor_id=admin.id,
@@ -22,7 +22,6 @@ def test_an_entry_is_stored_with_its_changes_as_json(session: Session, admin: Us
         entity_id=entity,
         before={"status": "pending", "price_cents": 1500, "note": None},
         after={"status": "done", "price_cents": 1500, "note": "ready"},
-        order_id=order,
     )
     session.commit()
 
@@ -34,7 +33,7 @@ def test_an_entry_is_stored_with_its_changes_as_json(session: Session, admin: Us
         "status_change",
         "work_item",
         entity,
-        order,
+        None,
     )
     assert row.changes == {
         "status": {"before": "pending", "after": "done"},

@@ -1,0 +1,238 @@
+from collections.abc import Sequence
+from datetime import UTC
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, Select, case, delete, false, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.modules.orders.domain.errors import FolioAlreadyTakenError
+from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
+from app.modules.orders.domain.order import FuelLevel, OrderQuery, OrderStatus, ServiceOrder, StatusChange
+from app.modules.orders.infrastructure.models import (
+    InventoryConceptModel,
+    OrderInventoryItemModel,
+    OrderStatusHistoryModel,
+    ServiceOrderModel,
+)
+from app.shared.domain.pagination import Page
+
+_FOLIO_CONSTRAINT = "uq_service_orders_folio_number"
+_FOLIO_LOCK = "service_orders:folio"
+
+# Sections left to right as on the paper form; in each one, the concepts without subsection first.
+_CATALOG_ORDER = (
+    case({section.value: rank for rank, section in enumerate(Section)}, value=InventoryConceptModel.section),
+    InventoryConceptModel.subsection.asc().nulls_first(),
+    InventoryConceptModel.position,
+    InventoryConceptModel.id,
+)
+
+
+def _to_order(model: ServiceOrderModel) -> ServiceOrder:
+    return ServiceOrder(
+        id=model.id,
+        folio_number=model.folio_number,
+        customer_id=model.customer_id,
+        vehicle_id=model.vehicle_id,
+        advisor_id=model.advisor_id,
+        status=OrderStatus(model.status),
+        received_at=model.received_at.astimezone(UTC),
+        promised_at=model.promised_at.astimezone(UTC) if model.promised_at else None,
+        delivered_at=model.delivered_at.astimezone(UTC) if model.delivered_at else None,
+        odometer_km=model.odometer_km,
+        fuel_level=FuelLevel(model.fuel_level) if model.fuel_level else None,
+        tower=model.tower,
+        color_tag=model.color_tag,
+        notify_phone=model.notify_phone,
+        notes=model.notes,
+        created_at=model.created_at.astimezone(UTC),
+    )
+
+
+def _to_status_change(model: OrderStatusHistoryModel) -> StatusChange:
+    return StatusChange(
+        id=model.id,
+        order_id=model.order_id,
+        from_status=OrderStatus(model.from_status) if model.from_status else None,
+        to_status=OrderStatus(model.to_status),
+        changed_by=model.changed_by,
+        changed_at=model.changed_at.astimezone(UTC),
+        note=model.note,
+    )
+
+
+def _to_item(model: OrderInventoryItemModel) -> InventoryItem:
+    return InventoryItem(
+        id=model.id, order_id=model.order_id, concept_id=model.concept_id, present=model.present, note=model.note
+    )
+
+
+def _to_concept(model: InventoryConceptModel) -> InventoryConcept:
+    return InventoryConcept(
+        id=model.id,
+        section=Section(model.section),
+        subsection=Subsection(model.subsection) if model.subsection else None,
+        name=model.name,
+        value_type=ValueType(model.value_type),
+        position=model.position,
+        is_active=model.is_active,
+    )
+
+
+def _violated_constraint(error: IntegrityError) -> str | None:
+    diagnostics = getattr(error.orig, "diag", None)
+    return getattr(diagnostics, "constraint_name", None)
+
+
+def _conditions(query: OrderQuery) -> list[ColumnElement[bool]]:
+    """The SQL form of `OrderQuery.accepts`."""
+    conditions: list[ColumnElement[bool]] = []
+    if query.status is not None:
+        conditions.append(ServiceOrderModel.status == query.status.value)
+    if query.customer_id is not None:
+        conditions.append(ServiceOrderModel.customer_id == query.customer_id)
+    if query.vehicle_id is not None:
+        conditions.append(ServiceOrderModel.vehicle_id == query.vehicle_id)
+    if query.match is not None:
+        clauses: list[ColumnElement[bool]] = [false()]
+        if query.match.folio_number is not None:
+            clauses.append(ServiceOrderModel.folio_number == query.match.folio_number)
+        if query.match.customer_ids:
+            clauses.append(ServiceOrderModel.customer_id.in_(query.match.customer_ids))
+        if query.match.vehicle_ids:
+            clauses.append(ServiceOrderModel.vehicle_id.in_(query.match.vehicle_ids))
+        conditions.append(or_(*clauses))
+    return conditions
+
+
+class SqlAlchemyOrderRepository:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def _one(self, statement: Select[ServiceOrderModel]) -> ServiceOrderModel | None:
+        # Always read the row again: another request may have changed it since this session saw it.
+        return self._session.scalars(statement.execution_options(populate_existing=True)).one_or_none()
+
+    def next_folio_number(self) -> int:
+        # One lock for every creation: the next request waits here until this transaction ends and
+        # then reads a maximum that already includes this order.
+        self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(_FOLIO_LOCK, 0))))
+        return (self._session.scalar(select(func.max(ServiceOrderModel.folio_number))) or 0) + 1
+
+    def add(self, order: ServiceOrder) -> None:
+        self._session.add(
+            ServiceOrderModel(
+                id=order.id,
+                folio_number=order.folio_number,
+                customer_id=order.customer_id,
+                vehicle_id=order.vehicle_id,
+                advisor_id=order.advisor_id,
+                status=order.status.value,
+                received_at=order.received_at,
+                promised_at=order.promised_at,
+                delivered_at=order.delivered_at,
+                odometer_km=order.odometer_km,
+                fuel_level=order.fuel_level.value if order.fuel_level else None,
+                tower=order.tower,
+                color_tag=order.color_tag,
+                notify_phone=order.notify_phone,
+                notes=order.notes,
+                created_at=order.created_at,
+            )
+        )
+        try:
+            self._session.flush()
+        except IntegrityError as error:
+            if _violated_constraint(error) == _FOLIO_CONSTRAINT:
+                raise FolioAlreadyTakenError from error
+            raise
+
+    def update(self, order: ServiceOrder) -> None:
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order.id))
+        assert model is not None, "update() is called for an order that was just read"
+        model.promised_at = order.promised_at
+        model.odometer_km = order.odometer_km
+        model.fuel_level = order.fuel_level.value if order.fuel_level else None
+        model.tower = order.tower
+        model.color_tag = order.color_tag
+        model.notify_phone = order.notify_phone
+        model.notes = order.notes
+        self._session.flush()
+
+    def get(self, order_id: UUID) -> ServiceOrder | None:
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order_id))
+        return _to_order(model) if model else None
+
+    def get_for_update(self, order_id: UUID) -> ServiceOrder | None:
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order_id).with_for_update())
+        return _to_order(model) if model else None
+
+    def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
+        conditions = _conditions(query)
+        total = self._session.scalar(select(func.count()).select_from(ServiceOrderModel).where(*conditions)) or 0
+        statement = (
+            select(ServiceOrderModel)
+            .where(*conditions)
+            .order_by(ServiceOrderModel.received_at.desc(), ServiceOrderModel.folio_number.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return Page(items=[_to_order(model) for model in rows], total=total)
+
+    def add_status_change(self, change: StatusChange) -> None:
+        self._session.add(
+            OrderStatusHistoryModel(
+                id=change.id,
+                order_id=change.order_id,
+                from_status=change.from_status.value if change.from_status else None,
+                to_status=change.to_status.value,
+                changed_by=change.changed_by,
+                changed_at=change.changed_at,
+                note=change.note,
+            )
+        )
+        self._session.flush()
+
+    def status_history(self, order_id: UUID) -> list[StatusChange]:
+        statement = (
+            select(OrderStatusHistoryModel)
+            .where(OrderStatusHistoryModel.order_id == order_id)
+            .order_by(
+                OrderStatusHistoryModel.changed_at, OrderStatusHistoryModel.created_at, OrderStatusHistoryModel.id
+            )
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_status_change(model) for model in rows]
+
+    def inventory(self, order_id: UUID) -> list[InventoryItem]:
+        statement = (
+            select(OrderInventoryItemModel)
+            .join(InventoryConceptModel, InventoryConceptModel.id == OrderInventoryItemModel.concept_id)
+            .where(OrderInventoryItemModel.order_id == order_id)
+            .order_by(*_CATALOG_ORDER)
+        )
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_item(model) for model in rows]
+
+    def replace_inventory(self, order_id: UUID, items: Sequence[InventoryItem]) -> None:
+        # The rows are the current answers only; what they were before stays in the audit trail.
+        self._session.execute(delete(OrderInventoryItemModel).where(OrderInventoryItemModel.order_id == order_id))
+        self._session.add_all(
+            OrderInventoryItemModel(
+                id=item.id, order_id=item.order_id, concept_id=item.concept_id, present=item.present, note=item.note
+            )
+            for item in items
+        )
+        self._session.flush()
+
+
+class SqlAlchemyInventoryCatalog:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def list_active(self) -> list[InventoryConcept]:
+        statement = select(InventoryConceptModel).where(InventoryConceptModel.is_active).order_by(*_CATALOG_ORDER)
+        rows = self._session.scalars(statement.execution_options(populate_existing=True))
+        return [_to_concept(model) for model in rows]

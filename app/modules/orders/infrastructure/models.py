@@ -1,0 +1,111 @@
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint, Uuid, true
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.modules.orders.domain.inventory import (
+    MAX_CONCEPT_NAME_LENGTH,
+    MAX_INVENTORY_NOTE_LENGTH,
+    Section,
+    Subsection,
+    ValueType,
+)
+from app.modules.orders.domain.order import (
+    MAX_COLOR_TAG_LENGTH,
+    MAX_NOTES_LENGTH,
+    MAX_ODOMETER_KM,
+    MAX_TOWER_LENGTH,
+    FuelLevel,
+    OrderStatus,
+)
+from app.shared.domain.phone import MAX_PHONE_LENGTH
+from app.shared.infrastructure.database import Base, CreatedAt, UUIDPrimaryKey
+
+MAX_STATUS_NOTE_LENGTH = 300
+
+
+def _one_of(column: str, values: type[StrEnum]) -> str:
+    return f"{column} IN ({', '.join(repr(value.value) for value in values)})"
+
+
+class InventoryConceptModel(UUIDPrimaryKey, CreatedAt, Base):
+    """The catalog of the yes/no inventory. The migrations fill it; there is no screen to edit it."""
+
+    __tablename__ = "inventory_concepts"
+    __table_args__ = (
+        CheckConstraint(_one_of("section", Section), name="section"),
+        CheckConstraint(_one_of("subsection", Subsection), name="subsection"),
+        CheckConstraint(_one_of("value_type", ValueType), name="value_type"),
+    )
+
+    section: Mapped[str] = mapped_column(String(20))
+    subsection: Mapped[str | None] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(MAX_CONCEPT_NAME_LENGTH))
+    value_type: Mapped[str] = mapped_column(String(20))
+    position: Mapped[int] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+
+
+class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
+    """Orders are never deleted, so nothing here cascades."""
+
+    __tablename__ = "service_orders"
+    __table_args__ = (
+        CheckConstraint("folio_number > 0", name="folio_number"),
+        CheckConstraint(_one_of("status", OrderStatus), name="status"),
+        CheckConstraint(_one_of("fuel_level", FuelLevel), name="fuel_level"),
+        CheckConstraint(f"odometer_km BETWEEN 0 AND {MAX_ODOMETER_KM}", name="odometer_km"),
+        CheckConstraint("promised_at >= received_at", name="promised_at"),
+    )
+
+    # Shown to people only; rows are referenced by `id`. This unique constraint is what guarantees
+    # that two orders never share a folio.
+    folio_number: Mapped[int] = mapped_column(Integer, unique=True)
+    customer_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("customers.id"), index=True)
+    vehicle_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("vehicles.id"), index=True)
+    advisor_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    promised_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    odometer_km: Mapped[int | None] = mapped_column(Integer)
+    # One of the four marks of the gauge, as printed on the form: "1/4", "1/2", "3/4" or "1/1".
+    fuel_level: Mapped[str | None] = mapped_column(String(3))
+    tower: Mapped[str | None] = mapped_column(String(MAX_TOWER_LENGTH))
+    color_tag: Mapped[str | None] = mapped_column(String(MAX_COLOR_TAG_LENGTH))
+    notify_phone: Mapped[str | None] = mapped_column(String(MAX_PHONE_LENGTH))
+    notes: Mapped[str | None] = mapped_column(String(MAX_NOTES_LENGTH))
+    # Filled by later slices: payments and the customer's tracking link.
+    payment_method: Mapped[str | None] = mapped_column(String(20))
+    tracking_token: Mapped[str | None] = mapped_column(String(64), unique=True)
+    tracking_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OrderInventoryItemModel(UUIDPrimaryKey, CreatedAt, Base):
+    __tablename__ = "order_inventory_items"
+    __table_args__ = (UniqueConstraint("order_id", "concept_id"),)
+
+    order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"))
+    concept_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("inventory_concepts.id"), index=True)
+    # Null for a text concept, whose value is the note.
+    present: Mapped[bool | None] = mapped_column(Boolean)
+    note: Mapped[str | None] = mapped_column(String(MAX_INVENTORY_NOTE_LENGTH))
+
+
+class OrderStatusHistoryModel(UUIDPrimaryKey, CreatedAt, Base):
+    """The timeline of an order. Append-only."""
+
+    __tablename__ = "order_status_history"
+    __table_args__ = (
+        CheckConstraint(_one_of("from_status", OrderStatus), name="from_status"),
+        CheckConstraint(_one_of("to_status", OrderStatus), name="to_status"),
+    )
+
+    order_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("service_orders.id"), index=True)
+    from_status: Mapped[str | None] = mapped_column(String(20))
+    to_status: Mapped[str] = mapped_column(String(20))
+    changed_by: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(String(MAX_STATUS_NOTE_LENGTH))
