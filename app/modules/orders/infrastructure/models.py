@@ -82,6 +82,7 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
         CheckConstraint(_one_of("payment_method", PaymentMethod), name="payment_method"),
         CheckConstraint(f"odometer_km BETWEEN 0 AND {MAX_ODOMETER_KM}", name="odometer_km"),
         CheckConstraint("promised_at >= received_at", name="promised_at"),
+        CheckConstraint("(request_id IS NULL) = (request_fingerprint IS NULL)", name="request"),
     )
 
     # Shown to people only; rows are referenced by `id`. This unique constraint is what guarantees
@@ -108,6 +109,9 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
     tracking_token_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # {"customer": {...}, "vehicle": {...}} as they were when the order was closed; null while it is open.
     closed_snapshot: Mapped[dict[str, dict[str, str | None]] | None] = mapped_column(JSONB(none_as_null=True))
+    # The request that created the order and the SHA-256 of what it asked for, so repeating it creates nothing.
+    request_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
 
 
 class OrderInventoryItemModel(UUIDPrimaryKey, CreatedAt, Base):

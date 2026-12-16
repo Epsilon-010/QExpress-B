@@ -78,6 +78,12 @@ removed, and what it was stays in the audit trail.
   advisor, the status starts as `received` and the first step of the timeline is written with it.
   `received_at` is now when missing and cannot be in the future (409). Dates carry their time zone and are stored in UTC. A vehicle has
   one open order at a time: while it has one that is neither delivered nor cancelled, another is a 409.
+- `POST /receptions` receives a vehicle and registers what is new with it, in one transaction: either
+  everything is stored or nothing is. `customer` and `vehicle` are each the id of a registered one or the data of a
+  new one (the fields of `POST /customers` and of `POST /vehicles` without `customer_id`), next to the reception
+  fields of `POST /orders`. `request_id` is required: the same request sent again answers the same order (201) and
+  stores nothing; that id with other data, or sent by another user, is a 409. A refused request keeps nothing, so
+  its id can be used again with the data corrected.
 - The folio (`folio_number`) is the next integer, assigned while creating: creations wait for each
   other on a transaction lock, and the unique index refuses a repeated number with a 409.
 - `fuel_level` is one of `"1/4"`, `"1/2"`, `"3/4"`, `"1/1"`, stored as that text. `odometer_km` is an

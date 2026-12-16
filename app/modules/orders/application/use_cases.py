@@ -5,13 +5,14 @@ Admin and staff reach all of them.
 """
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from uuid import UUID, uuid4
 
 from app.modules.audit.application.audit_trail import AuditTrail
 from app.modules.audit.domain.audit import AuditAction
+from app.modules.orders.application.opening import OrderOpening, Reception
 from app.modules.orders.application.parties import PartiesLookup
 from app.modules.orders.domain.damage import (
     DAMAGE_MARK_AUDIT_ENTITY,
@@ -27,8 +28,6 @@ from app.modules.orders.domain.errors import (
     NotificationNotFoundError,
     OrderNotFoundError,
     PaymentNotFoundError,
-    VehicleAlreadyReceivedError,
-    VehicleOfAnotherCustomerError,
     WorkItemNotFoundError,
 )
 from app.modules.orders.domain.inventory import (
@@ -101,7 +100,6 @@ from app.modules.orders.domain.work import (
     normalize_unit_price,
     normalize_work_description,
 )
-from app.modules.vehicles.domain.errors import VehicleNotFoundError
 from app.modules.vehicles.domain.vehicle import VehicleSearch
 from app.shared.application.fields import changed, given
 from app.shared.application.unit_of_work import UnitOfWork
@@ -111,20 +109,9 @@ from app.shared.domain.phone import normalize_optional_phone, normalize_phone
 
 
 @dataclass(frozen=True)
-class CreateOrderCommand:
-    """The reception date is now when it is not given."""
-
-    customer_id: UUID
-    vehicle_id: UUID
-    received_at: datetime | None = None
-    promised_at: datetime | None = None
-    odometer_km: int | None = None
-    fuel_level: str | None = None
-    tower: str | None = None
-    color_tag: str | None = None
-    notify_phone: str | None = None
-    notes: str | None = None
-    payment_method: str | None = None
+class CreateOrderCommand(Reception):
+    customer_id: UUID = field(kw_only=True)
+    vehicle_id: UUID = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -356,87 +343,15 @@ class OrderDetails:
 
 
 class CreateOrder:
-    def __init__(  # noqa: PLR0913, PLR0917 - one collaborator per thing an order touches
-        self,
-        uow: UnitOfWork,
-        orders: OrderRepository,
-        customers: CustomerDirectory,
-        vehicles: VehicleDirectory,
-        details: OrderDetails,
-        audit: AuditTrail,
-        clock: Clock = utc_now,
-    ) -> None:
+    def __init__(self, uow: UnitOfWork, opening: OrderOpening, details: OrderDetails) -> None:
         self._uow = uow
-        self._orders = orders
-        self._customers = customers
-        self._vehicles = vehicles
+        self._opening = opening
         self._details = details
-        self._audit = audit
-        self._clock = clock
-
-    def _ensure_can_be_received(self, customer_id: UUID, vehicle_id: UUID) -> None:
-        """The vehicle is the customer's and is not in the workshop already.
-
-        Its row stays locked until the order is stored, so a change of owner and another order for it
-        wait and then see this one. The vehicle is always locked before the folio, and nobody who
-        holds the folio or a customer asks for a vehicle: no two requests can wait for each other.
-        """
-        self._customers.ensure_exists(customer_id)
-        vehicle = self._vehicles.find_for_update(vehicle_id)
-        if vehicle is None:
-            raise VehicleNotFoundError
-        if vehicle.customer_id != customer_id:
-            raise VehicleOfAnotherCustomerError
-        if self._orders.has_open_order(vehicle_id):
-            raise VehicleAlreadyReceivedError
 
     def __call__(self, actor_id: UUID, command: CreateOrderCommand) -> OrderDetail:
         """Receive a vehicle: the signed-in user is the advisor and the order starts as received."""
-        now = self._clock()
-        received_at = now if command.received_at is None else normalize_received_at(command.received_at, now)
-        draft = ServiceOrder(
-            id=uuid4(),
-            folio_number=0,
-            customer_id=command.customer_id,
-            vehicle_id=command.vehicle_id,
-            advisor_id=actor_id,
-            status=OrderStatus.RECEIVED,
-            received_at=received_at,
-            promised_at=given(command.promised_at, lambda moment: normalize_promised_at(moment, received_at)),
-            delivered_at=None,
-            odometer_km=given(command.odometer_km, normalize_odometer),
-            fuel_level=given(command.fuel_level, normalize_fuel_level),
-            tower=given(command.tower, normalize_tower),
-            color_tag=given(command.color_tag, normalize_color_tag),
-            notify_phone=given(command.notify_phone, normalize_optional_phone),
-            notes=given(command.notes, normalize_notes),
-            payment_method=given(command.payment_method, normalize_payment_method),
-            created_at=now,
-        )
         with self._uow:
-            self._ensure_can_be_received(draft.customer_id, draft.vehicle_id)
-            # Asked last: from here to the commit no other order can be created.
-            order = replace(draft, folio_number=self._orders.next_folio_number())
-            self._orders.add(order)
-            self._orders.add_status_change(
-                StatusChange(
-                    id=uuid4(),
-                    order_id=order.id,
-                    from_status=None,
-                    to_status=order.status,
-                    changed_by=actor_id,
-                    changed_at=order.received_at,
-                    note=None,
-                )
-            )
-            self._audit.record(
-                actor_id=actor_id,
-                action=AuditAction.CREATE,
-                entity_type=AUDIT_ENTITY,
-                entity_id=order.id,
-                after=order.audit_snapshot(),
-                order_id=order.id,
-            )
+            order = self._opening.open(actor_id, command.customer_id, command.vehicle_id, command)
             self._uow.commit()
         return self._details(order)
 

@@ -9,7 +9,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.orders.domain.damage import DamageMark, DamageType, DamageView
-from app.modules.orders.domain.errors import FolioAlreadyTakenError, PaymentRequestReusedError
+from app.modules.orders.domain.errors import (
+    FolioAlreadyTakenError,
+    PaymentRequestReusedError,
+    ReceptionRequestReusedError,
+)
 from app.modules.orders.domain.inventory import InventoryConcept, InventoryItem, Section, Subsection, ValueType
 from app.modules.orders.domain.notification import NotificationChannel, OrderNotification
 from app.modules.orders.domain.order import (
@@ -17,6 +21,7 @@ from app.modules.orders.domain.order import (
     FuelLevel,
     OrderMatch,
     OrderQuery,
+    OrderRequest,
     OrderStatus,
     ServiceOrder,
     StatusChange,
@@ -39,6 +44,8 @@ from app.shared.domain.pagination import Page
 
 _FOLIO_CONSTRAINT = "uq_service_orders_folio_number"
 _FOLIO_LOCK = "service_orders:folio"
+_REQUEST_CONSTRAINT = "uq_service_orders_request_id"
+_REQUEST_LOCK = "service_orders:request:"
 _PAYMENT_REQUEST_CONSTRAINT = "uq_payments_request_id"
 
 # Sections left to right and concepts top to bottom, as on the paper form.
@@ -53,6 +60,12 @@ def _to_tracking_link(model: ServiceOrderModel) -> TrackingLink | None:
     if model.tracking_token is None or model.tracking_token_created_at is None:
         return None
     return TrackingLink(token=model.tracking_token, created_at=model.tracking_token_created_at.astimezone(UTC))
+
+
+def _to_request(model: ServiceOrderModel) -> OrderRequest | None:
+    if model.request_id is None or model.request_fingerprint is None:
+        return None
+    return OrderRequest(id=model.request_id, fingerprint=model.request_fingerprint)
 
 
 def _to_snapshot(parties: OrderParties | None) -> dict[str, Any] | None:
@@ -92,6 +105,7 @@ def _to_order(model: ServiceOrderModel) -> ServiceOrder:
         created_at=model.created_at.astimezone(UTC),
         tracking=_to_tracking_link(model),
         closed_with=_to_parties(model.closed_snapshot),
+        request=_to_request(model),
     )
 
 
@@ -254,6 +268,8 @@ class SqlAlchemyOrderRepository:
                 payment_method=order.payment_method.value if order.payment_method else None,
                 created_at=order.created_at,
                 closed_snapshot=_to_snapshot(order.closed_with),
+                request_id=order.request.id if order.request else None,
+                request_fingerprint=order.request.fingerprint if order.request else None,
             )
         )
         try:
@@ -261,7 +277,16 @@ class SqlAlchemyOrderRepository:
         except IntegrityError as error:
             if _violated_constraint(error) == _FOLIO_CONSTRAINT:
                 raise FolioAlreadyTakenError from error
+            if _violated_constraint(error) == _REQUEST_CONSTRAINT:
+                raise ReceptionRequestReusedError from error
             raise
+
+    def find_by_request(self, request_id: UUID) -> ServiceOrder | None:
+        # The order may not exist yet, so there is no row to lock: the lock is on the id itself.
+        key = f"{_REQUEST_LOCK}{request_id}"
+        self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.request_id == request_id))
+        return _to_order(model) if model else None
 
     def update(self, order: ServiceOrder) -> None:
         model = self._one(select(ServiceOrderModel).where(ServiceOrderModel.id == order.id))

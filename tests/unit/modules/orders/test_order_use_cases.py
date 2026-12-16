@@ -8,6 +8,7 @@ from app.modules.audit.domain.audit import AuditAction
 from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.customers.domain.customer import Customer
 from app.modules.customers.domain.errors import CustomerNotFoundError
+from app.modules.orders.application.opening import OrderOpening
 from app.modules.orders.application.use_cases import (
     CreateOrder,
     CreateOrderCommand,
@@ -142,6 +143,16 @@ class World:
             public_url=PUBLIC_URL,
         )
 
+    @property
+    def opening(self) -> OrderOpening:
+        return OrderOpening(
+            self.orders,
+            CustomerLookup(self.customers),
+            VehicleLookup(self.vehicles),
+            audit_trail(self.log, self.clock),
+            self.clock,
+        )
+
     def free_vehicle(self) -> Vehicle:
         """The vehicle of the customer, or one like it while that one has an open order."""
         if not self.orders.has_open_order(self.vehicle.id):
@@ -151,15 +162,7 @@ class World:
     def create(self, **overrides: object) -> OrderDetail:
         values: dict[str, object] = {"customer_id": self.customer.id, "vehicle_id": self.free_vehicle().id} | overrides
         command = CreateOrderCommand(**values)  # type: ignore[arg-type]  # test helper forwards known fields
-        return CreateOrder(
-            self.uow,
-            self.orders,
-            CustomerLookup(self.customers),
-            VehicleLookup(self.vehicles),
-            self.details,
-            audit_trail(self.log, self.clock),
-            self.clock,
-        )(self.advisor.id, command)
+        return CreateOrder(self.uow, self.opening, self.details)(self.advisor.id, command)
 
     def update(self, order_id: UUID, actor_id: UUID | None = None, **changes: object) -> OrderDetail:
         command = UpdateOrderCommand(**changes)  # type: ignore[arg-type]  # test helper forwards known fields

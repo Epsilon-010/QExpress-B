@@ -44,16 +44,15 @@ class UpdateCustomerCommand:
     rfc: str | None = None
 
 
-class CreateCustomer:
-    def __init__(
-        self, uow: UnitOfWork, customers: CustomerRepository, audit: AuditTrail, clock: Clock = utc_now
-    ) -> None:
-        self._uow = uow
+class CustomerRegistrar:
+    """Registers a customer inside the transaction of whoever asks, who commits it with the rest of its work."""
+
+    def __init__(self, customers: CustomerRepository, audit: AuditTrail, clock: Clock = utc_now) -> None:
         self._customers = customers
         self._audit = audit
         self._clock = clock
 
-    def __call__(self, actor_id: UUID, command: CreateCustomerCommand) -> Customer:
+    def register(self, actor_id: UUID, command: CreateCustomerCommand) -> Customer:
         customer = Customer(
             id=uuid4(),
             name=normalize_name(command.name),
@@ -63,15 +62,27 @@ class CreateCustomer:
             rfc=given(command.rfc, normalize_rfc),
             created_at=self._clock(),
         )
+        self._customers.add(customer)
+        self._audit.record(
+            actor_id=actor_id,
+            action=AuditAction.CREATE,
+            entity_type=AUDIT_ENTITY,
+            entity_id=customer.id,
+            after=customer.audit_snapshot(),
+        )
+        return customer
+
+
+class CreateCustomer:
+    def __init__(
+        self, uow: UnitOfWork, customers: CustomerRepository, audit: AuditTrail, clock: Clock = utc_now
+    ) -> None:
+        self._uow = uow
+        self._registrar = CustomerRegistrar(customers, audit, clock)
+
+    def __call__(self, actor_id: UUID, command: CreateCustomerCommand) -> Customer:
         with self._uow:
-            self._customers.add(customer)
-            self._audit.record(
-                actor_id=actor_id,
-                action=AuditAction.CREATE,
-                entity_type=AUDIT_ENTITY,
-                entity_id=customer.id,
-                after=customer.audit_snapshot(),
-            )
+            customer = self._registrar.register(actor_id, command)
             self._uow.commit()
         return customer
 

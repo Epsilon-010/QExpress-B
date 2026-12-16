@@ -24,7 +24,18 @@ class OrderRepository(Protocol):
         """
 
     def add(self, order: ServiceOrder) -> None:
-        """Insert the order. Raises `FolioAlreadyTakenError` when another order has its folio."""
+        """Insert the order.
+
+        Raises `FolioAlreadyTakenError` when another order has its folio and `ReceptionRequestReusedError`
+        when another one has its request id.
+        """
+
+    def find_by_request(self, request_id: UUID) -> ServiceOrder | None:
+        """The order that request created.
+
+        Whoever asks holds the request until its transaction ends, so of two equal requests sent at the
+        same time the second one finds the order of the first.
+        """
 
     def update(self, order: ServiceOrder) -> None:
         """Save the reception fields of an existing order."""

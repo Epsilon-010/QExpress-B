@@ -14,6 +14,7 @@ from app.modules.audit.infrastructure.composition import build_audit_trail
 from app.modules.audit.infrastructure.models import AuditLogModel
 from app.modules.customers.application.use_cases import CustomerLookup
 from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
+from app.modules.orders.application.opening import OrderOpening
 from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddDamageMarkCommand,
@@ -485,9 +486,8 @@ def _create_order(session: Session, audit: AuditTrail | None = None) -> CreateOr
     vehicles = VehicleLookup(SqlAlchemyVehicleRepository(session))
     users, workers = UserLookup(SqlAlchemyUserRepository(session)), WorkerLookup(SqlAlchemyWorkerRepository(session))
     details = OrderDetails(orders, customers, vehicles, users, workers, public_url="https://example.com")
-    return CreateOrder(
-        SqlAlchemyUnitOfWork(session), orders, customers, vehicles, details, audit or build_audit_trail(session)
-    )
+    opening = OrderOpening(orders, customers, vehicles, audit or build_audit_trail(session))
+    return CreateOrder(SqlAlchemyUnitOfWork(session), opening, details)
 
 
 def test_the_order_is_not_stored_when_its_audit_entry_cannot_be_written(

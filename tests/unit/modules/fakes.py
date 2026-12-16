@@ -320,6 +320,9 @@ class InMemoryOrders:
             raise FolioAlreadyTakenError
         self.rows[order.id] = order
 
+    def find_by_request(self, request_id: UUID) -> ServiceOrder | None:
+        return next((order for order in self.rows.values() if order.request and order.request.id == request_id), None)
+
     def update(self, order: ServiceOrder) -> None:
         self.rows[order.id] = order
 
