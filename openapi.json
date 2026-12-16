@@ -849,6 +849,95 @@
         "title": "LoginIn",
         "type": "object"
       },
+      "NewVehicleIn": {
+        "additionalProperties": false,
+        "description": "Blank optional text is stored as no value. Plates and VIN are stored uppercase; plates lose spaces and dashes.",
+        "properties": {
+          "brand": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x85\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$",
+            "title": "Brand",
+            "type": "string"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "engine_number": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Number"
+          },
+          "model": {
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*[^\\s\\x85\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f]*$",
+            "title": "Model",
+            "type": "string"
+          },
+          "plates": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[ -]*(?:[A-Za-z0-9][ -]*){1,15}| *)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plates"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "vin": {
+            "anyOf": [
+              {
+                "pattern": "^(?: *[A-Za-z0-9]{5,17} *| *)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vin"
+          }
+        },
+        "required": [
+          "brand",
+          "model"
+        ],
+        "title": "NewVehicleIn",
+        "type": "object"
+      },
       "NotificationCancel": {
         "additionalProperties": false,
         "description": "Why the notice is cancelled. A notice is cancelled once (409 after that) and never deleted.",
@@ -1447,6 +1536,175 @@
           "total"
         ],
         "title": "OrderPage",
+        "type": "object"
+      },
+      "OrderReceive": {
+        "additionalProperties": false,
+        "description": "The reception of a vehicle with whatever is not registered yet, stored together or not at all.\n\n`customer` and `vehicle` are the id of a registered one or the data of a new one; the rules of the\norder are the ones of `OrderCreate`.\n\n`request_id` is an id the caller makes up for this reception. Sending the same request again\nanswers like the first time and stores nothing else; the same id with other data, once stored, is a 409.",
+        "properties": {
+          "color_tag": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Tag"
+          },
+          "customer": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/CustomerCreate"
+              }
+            ],
+            "title": "Customer"
+          },
+          "fuel_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1/4",
+                  "1/2",
+                  "3/4",
+                  "1/1",
+                  ""
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fuel Level"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "notify_phone": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(?:[ +\\-()]*(?:[0-9][ +\\-()]*){7,}| *)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Phone"
+          },
+          "odometer_km": {
+            "anyOf": [
+              {
+                "maximum": 9999999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odometer Km"
+          },
+          "payment_method": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cash",
+                  "card",
+                  "transfer",
+                  "other",
+                  ""
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Method"
+          },
+          "promised_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?!0001-|9999-)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promised At"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?!0001-|9999-)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "tower": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tower"
+          },
+          "vehicle": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/NewVehicleIn"
+              }
+            ],
+            "title": "Vehicle"
+          }
+        },
+        "required": [
+          "request_id",
+          "customer",
+          "vehicle"
+        ],
+        "title": "OrderReceive",
         "type": "object"
       },
       "OrderStatus": {
@@ -2363,9 +2621,9 @@
           }
         },
         "required": [
-          "customer_id",
           "brand",
-          "model"
+          "model",
+          "customer_id"
         ],
         "title": "VehicleCreate",
         "type": "object"
@@ -10433,6 +10691,291 @@
           }
         ],
         "summary": "Change Work Item Status",
+        "tags": [
+          "orders"
+        ]
+      }
+    },
+    "/api/v1/receptions": {
+      "post": {
+        "description": "Receive a vehicle, registering the customer and the vehicle that are new. A repeated `request_id` stores once.",
+        "operationId": "receive_vehicle_api_v1_receptions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderReceive"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not authenticated, or the session is no longer valid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The role of the caller does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The resource does not exist"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request conflicts with the current data"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "loc": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                }
+                              ]
+                            },
+                            "title": "Loc",
+                            "type": "array"
+                          },
+                          "msg": {
+                            "title": "Msg",
+                            "type": "string"
+                          },
+                          "type": {
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "loc",
+                          "msg",
+                          "type"
+                        ],
+                        "title": "FieldError",
+                        "type": "object"
+                      },
+                      "title": "Errors",
+                      "type": "array"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail",
+                    "errors"
+                  ],
+                  "title": "ValidationProblem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid input"
+          },
+          "4XX": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "title": "Detail",
+                      "type": "string"
+                    },
+                    "status": {
+                      "title": "Status",
+                      "type": "integer"
+                    },
+                    "title": {
+                      "title": "Title",
+                      "type": "string"
+                    },
+                    "type": {
+                      "default": "about:blank",
+                      "title": "Type",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "status",
+                    "detail"
+                  ],
+                  "title": "Problem",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Client error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Receive Vehicle",
         "tags": [
           "orders"
         ]
