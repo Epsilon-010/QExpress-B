@@ -229,9 +229,9 @@ class OrderStatusChange(Input):
 class NotificationCreate(Input):
     """A notice to the customer that the vehicle is ready; only a `finished` or `notified` order takes one (409).
 
-    `phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is
-    now when missing; it cannot be before the reception nor in the future (409). An order holds a
-    limited number of notices, cancelled ones included (409 beyond it).
+    `phone` is the phone to notify of the order, or the customer's, when missing; with none of them it
+    is a 409. `notified_at` is now when missing; it cannot be before the reception nor in the future
+    (409). An order holds a limited number of notices, cancelled ones included (409 beyond it).
     """
 
     channel: NotificationChannel
@@ -596,7 +596,7 @@ class CustomerSummary(BaseModel):
 
     id: UUID
     name: str
-    phone: str
+    phone: str | None
     address: str | None
     postal_code: str | None
     rfc: str | None

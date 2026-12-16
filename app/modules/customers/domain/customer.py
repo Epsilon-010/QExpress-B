@@ -63,9 +63,11 @@ def phone_digits(phone: str) -> str:
 
 @dataclass(frozen=True)
 class Customer:
+    """Only the name is needed: it is what the workshop recognizes the customer by."""
+
     id: UUID
     name: str
-    phone: str
+    phone: str | None
     address: str | None
     postal_code: str | None
     rfc: str | None
@@ -106,5 +108,5 @@ class CustomerSearch:
         return (
             needle in customer.name.lower()
             or needle in (customer.rfc or "").lower()
-            or (self.digits is not None and self.digits in phone_digits(customer.phone))
+            or (self.digits is not None and self.digits in phone_digits(customer.phone or ""))
         )

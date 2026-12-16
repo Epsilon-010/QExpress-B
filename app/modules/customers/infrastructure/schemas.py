@@ -19,7 +19,7 @@ from app.shared.infrastructure.http.fields import (
     OPTIONAL_TEXT_PATTERN,
     REQUIRED_TEXT_PATTERN,
     Input,
-    Phone,
+    OptionalPhone,
     blank_or,
 )
 
@@ -30,10 +30,10 @@ Rfc = Annotated[str, Field(pattern=blank_or(rf" *{RFC_PATTERN} *"))]
 
 
 class CustomerCreate(Input):
-    """Blank address, postal code or RFC is stored as no value."""
+    """Only the name is required; any other field that is blank is stored as no value."""
 
     name: Name
-    phone: Phone
+    phone: OptionalPhone | None = None
     address: Address | None = None
     postal_code: PostalCode | None = None
     rfc: Rfc | None = None
@@ -47,11 +47,11 @@ class CustomerCreate(Input):
 class CustomerUpdate(Input):
     """Send only the fields to change; a missing or null field is left as it is.
 
-    An empty string clears the address, the postal code or the RFC.
+    An empty string clears any field but the name.
     """
 
     name: Name | None = None
-    phone: Phone | None = None
+    phone: OptionalPhone | None = None
     address: Address | None = None
     postal_code: PostalCode | None = None
     rfc: Rfc | None = None
@@ -65,7 +65,7 @@ class CustomerUpdate(Input):
 class CustomerOut(BaseModel):
     id: UUID
     name: str
-    phone: str
+    phone: str | None
     address: str | None
     postal_code: str | None
     rfc: str | None

@@ -102,20 +102,22 @@ def test_an_admin_creates_a_customer_with_a_backend_id_and_an_audit_entry(
     assert entry.changes == {key: {"before": None, "after": value} for key, value in expected.items()}
 
 
-def test_a_customer_needs_only_name_and_phone_and_blank_optional_text_is_stored_as_null(
+def test_a_customer_needs_only_a_name_and_blank_optional_text_is_stored_as_null(
     admin_client: TestClient, session: Session
 ) -> None:
-    minimal = admin_client.post(CUSTOMERS, json={"name": "Customer 1", "phone": "5551234567"})
+    minimal = admin_client.post(CUSTOMERS, json={"name": "Customer 1"})
     blank = admin_client.post(
-        CUSTOMERS, json={"name": "Customer 2", "phone": "5551234567", "address": " ", "postal_code": "", "rfc": "  "}
+        CUSTOMERS, json={"name": "Customer 2", "phone": " ", "address": " ", "postal_code": "", "rfc": "  "}
     )
 
     assert (minimal.status_code, blank.status_code) == (201, 201)
     for response in (minimal, blank):
         row = stored_row(session, CustomerModel, response.json()["id"])
         assert row is not None
-        assert (row.address, row.postal_code, row.rfc) == (None, None, None)
-        assert {response.json()[key] for key in ("address", "postal_code", "rfc")} == {None}
+        assert (row.phone, row.address, row.postal_code, row.rfc) == (None, None, None, None)
+        assert {response.json()[key] for key in ("phone", "address", "postal_code", "rfc")} == {None}
+    # A search written like a phone skips them instead of failing.
+    assert admin_client.get(CUSTOMERS, params={"q": "555"}).json() == {"items": [], "total": 0}
 
 
 def test_several_customers_may_share_the_same_name_and_phone(admin_client: TestClient, session: Session) -> None:
@@ -132,9 +134,7 @@ def test_several_customers_may_share_the_same_name_and_phone(admin_client: TestC
     [
         ({"name": "   "}, "name"),
         ({"name": "x" * 161}, "name"),
-        ({"phone": ""}, "phone"),
         ({"phone": "12345"}, "phone"),
-        ({"phone": None}, "phone"),
         ({"address": "x" * 301}, "address"),
         ({"address": "two\nlines"}, "address"),
         ({"postal_code": "1234"}, "postal_code"),
@@ -293,22 +293,20 @@ def test_an_update_stores_only_the_sent_fields_and_audits_before_and_after(
     }
 
 
-def test_an_empty_string_clears_the_optional_fields_but_never_the_phone(
-    admin_client: TestClient, session: Session
-) -> None:
+def test_an_empty_string_clears_the_optional_fields(admin_client: TestClient, session: Session) -> None:
     customer = store_customer(session, address="1 Main Street", postal_code="01000", rfc="XAXX010101000")
 
-    cleared = admin_client.patch(f"{CUSTOMERS}/{customer.id}", json={"address": "", "postal_code": " ", "rfc": ""})
-    no_phone = admin_client.patch(f"{CUSTOMERS}/{customer.id}", json={"phone": ""})
+    cleared = admin_client.patch(
+        f"{CUSTOMERS}/{customer.id}", json={"phone": "", "address": "", "postal_code": " ", "rfc": ""}
+    )
 
     assert cleared.status_code == 200
-    assert no_phone.status_code == 422
-    assert no_phone.json()["detail"] == "Invalid fields: phone"
     row = stored_row(session, CustomerModel, customer.id)
     assert row is not None
-    assert (row.address, row.postal_code, row.rfc, row.phone) == (None, None, None, "5551234567")
+    assert (row.phone, row.address, row.postal_code, row.rfc) == (None, None, None, None)
     [entry] = audit_rows(session)
     assert entry.changes == {
+        "phone": {"before": "5551234567", "after": None},
         "address": {"before": "1 Main Street", "after": None},
         "postal_code": {"before": "01000", "after": None},
         "rfc": {"before": "XAXX010101000", "after": None},

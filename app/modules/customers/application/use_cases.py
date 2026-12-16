@@ -21,13 +21,13 @@ from app.shared.application.fields import changed, given
 from app.shared.application.unit_of_work import UnitOfWork
 from app.shared.domain.clock import Clock, utc_now
 from app.shared.domain.pagination import Page
-from app.shared.domain.phone import normalize_phone
+from app.shared.domain.phone import normalize_optional_phone
 
 
 @dataclass(frozen=True)
 class CreateCustomerCommand:
     name: str
-    phone: str
+    phone: str | None = None
     address: str | None = None
     postal_code: str | None = None
     rfc: str | None = None
@@ -35,7 +35,7 @@ class CreateCustomerCommand:
 
 @dataclass(frozen=True)
 class UpdateCustomerCommand:
-    """`None` leaves a field as it is; blank text clears the address, the postal code or the RFC."""
+    """`None` leaves a field as it is; blank text clears any field but the name."""
 
     name: str | None = None
     phone: str | None = None
@@ -56,7 +56,7 @@ class CustomerRegistrar:
         customer = Customer(
             id=uuid4(),
             name=normalize_name(command.name),
-            phone=normalize_phone(command.phone),
+            phone=given(command.phone, normalize_optional_phone),
             address=given(command.address, normalize_address),
             postal_code=given(command.postal_code, normalize_postal_code),
             rfc=given(command.rfc, normalize_rfc),
@@ -120,7 +120,7 @@ class UpdateCustomer:
             updated = replace(
                 current,
                 name=changed(command.name, current.name, normalize_name),
-                phone=changed(command.phone, current.phone, normalize_phone),
+                phone=changed(command.phone, current.phone, normalize_optional_phone),
                 address=changed(command.address, current.address, normalize_address),
                 postal_code=changed(command.postal_code, current.postal_code, normalize_postal_code),
                 rfc=changed(command.rfc, current.rfc, normalize_rfc),

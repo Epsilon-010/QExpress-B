@@ -93,6 +93,16 @@ def test_a_customer_is_created_without_the_optional_fields_when_they_are_missing
     assert (blank.address, blank.postal_code, blank.rfc) == (None, None, None)
 
 
+@pytest.mark.parametrize("phone", [None, "", "  "])
+def test_a_customer_is_created_with_only_a_name(phone: str | None) -> None:
+    world = World()
+
+    customer = world.create(phone=phone)
+
+    assert (customer.name, customer.phone, customer.rfc) == ("Customer 1", None, None)
+    assert world.customers.rows[customer.id] == customer
+
+
 def test_two_customers_may_share_name_and_phone() -> None:
     world = World()
 
@@ -107,13 +117,12 @@ def test_two_customers_may_share_name_and_phone() -> None:
     "overrides",
     [
         {"name": " "},
-        {"phone": ""},
         {"phone": "12345"},
         {"address": "x" * 301},
         {"postal_code": "1234"},
         {"rfc": "SHORT"},
     ],
-    ids=["name", "blank-phone", "phone", "address", "postal_code", "rfc"],
+    ids=["name", "phone", "address", "postal_code", "rfc"],
 )
 def test_an_invalid_customer_is_not_created(overrides: dict[str, object]) -> None:
     world = World()
@@ -157,15 +166,13 @@ def test_updating_a_customer_locks_it_changes_only_the_given_fields_and_audits_b
     }
 
 
-def test_an_empty_string_clears_an_optional_field_of_a_customer_but_not_its_phone() -> None:
+def test_an_empty_string_clears_an_optional_field_of_a_customer() -> None:
     world = World()
     customer = world.stored(address="1 Main Street", postal_code="01000", rfc="XAXX010101000")
 
-    changed = world.update(customer.id, address="", postal_code=" ", rfc="")
-    with pytest.raises(InvalidValueError, match="Invalid phone"):
-        world.update(customer.id, phone="")
+    changed = world.update(customer.id, phone=" ", address="", postal_code=" ", rfc="")
 
-    assert (changed.address, changed.postal_code, changed.rfc, changed.phone) == (None, None, None, "5551234567")
+    assert (changed.phone, changed.address, changed.postal_code, changed.rfc) == (None, None, None, None)
     assert world.customers.rows[customer.id] == changed
     assert len(world.log.entries) == 1
 

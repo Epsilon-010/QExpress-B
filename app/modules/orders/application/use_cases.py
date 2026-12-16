@@ -25,6 +25,7 @@ from app.modules.orders.domain.damage import (
 )
 from app.modules.orders.domain.errors import (
     DamageMarkNotFoundError,
+    NoPhoneToNotifyError,
     NotificationNotFoundError,
     OrderNotFoundError,
     PaymentNotFoundError,
@@ -879,6 +880,8 @@ class RecordNotification:
         if order.notify_phone is not None:
             return order.notify_phone
         [customer] = self._customers.find_many([order.customer_id])
+        if customer.phone is None:
+            raise NoPhoneToNotifyError
         return customer.phone
 
     def __call__(self, actor_id: UUID, order_id: UUID, command: RecordNotificationCommand) -> OrderDetail:

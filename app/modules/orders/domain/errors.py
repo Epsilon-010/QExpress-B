@@ -187,6 +187,12 @@ class NoticeBeforeFinishedError(ConflictError):
     detail = "The customer is notified once the work is finished"
 
 
+class NoPhoneToNotifyError(ConflictError):
+    """Neither the notice, nor the order, nor the customer says where to call or write."""
+
+    detail = "There is no phone to notify"
+
+
 class NoticeOutsideStayError(ConflictError):
     """A conflict, not an invalid value: the date is fine by itself and wrong only for that order."""
 
