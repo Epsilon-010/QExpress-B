@@ -23,6 +23,7 @@ from app.modules.orders.domain.errors import (
     OrderStatusChangeNotAllowedError,
     PromisedBeforeReceptionError,
     ReceptionInFutureError,
+    ReceptionRequestReusedError,
 )
 from app.modules.orders.domain.moments import in_utc, iso
 from app.modules.orders.domain.parties import OrderParties
@@ -144,10 +145,27 @@ def status_note(status: OrderStatus, note: str | None) -> str | None:
 
 
 @dataclass(frozen=True)
+class OrderRequest:
+    """How the caller names the request that creates an order, so that sending it twice creates one.
+
+    `fingerprint` tells what was asked: the order changes later, so it cannot tell by itself.
+    """
+
+    id: UUID
+    fingerprint: str
+
+    def ensure_same(self, stored: Self | None) -> None:
+        """Refuse this request when the one already stored with its id asked for something else."""
+        if stored != self:
+            raise ReceptionRequestReusedError
+
+
+@dataclass(frozen=True)
 class ServiceOrder:
     """`tracking` is the private link of the customer, once the staff has generated one.
 
     `closed_with` is the customer and the vehicle as they were when the order was delivered or cancelled.
+    `request` is what created the order, when its caller named it.
     """
 
     id: UUID
@@ -169,6 +187,7 @@ class ServiceOrder:
     created_at: datetime
     tracking: TrackingLink | None = None
     closed_with: OrderParties | None = None
+    request: OrderRequest | None = None
 
     @property
     def is_closed(self) -> bool:

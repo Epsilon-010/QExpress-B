@@ -171,6 +171,10 @@ class FolioAlreadyTakenError(ConflictError):
     detail = "That folio number was just taken; try again"
 
 
+class ReceptionRequestReusedError(ConflictError):
+    detail = "That reception was already stored with other data"
+
+
 class OrderClosedError(ConflictError):
     detail = "A cancelled or delivered order cannot be edited"
 

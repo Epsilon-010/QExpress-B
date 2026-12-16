@@ -1,7 +1,7 @@
 """Use cases of the vehicles catalog. Admin and staff reach all of them."""
 
 from collections.abc import Collection
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid4
 
 from app.modules.audit.application.audit_trail import AuditTrail
@@ -27,8 +27,9 @@ from app.shared.domain.pagination import Page
 
 
 @dataclass(frozen=True)
-class CreateVehicleCommand:
-    customer_id: UUID
+class NewVehicle:
+    """A vehicle to register, whoever its owner is."""
+
     brand: str
     model: str
     type: str | None = None
@@ -36,6 +37,11 @@ class CreateVehicleCommand:
     plates: str | None = None
     vin: str | None = None
     engine_number: str | None = None
+
+
+@dataclass(frozen=True)
+class CreateVehicleCommand(NewVehicle):
+    customer_id: UUID = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,46 @@ class UpdateVehicleCommand:
     engine_number: str | None = None
 
 
+class VehicleRegistrar:
+    """Registers a vehicle inside the transaction of whoever asks, who commits it with the rest of its work."""
+
+    def __init__(
+        self,
+        vehicles: VehicleRepository,
+        customers: CustomerDirectory,
+        audit: AuditTrail,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._vehicles = vehicles
+        self._customers = customers
+        self._audit = audit
+        self._clock = clock
+
+    def register(self, actor_id: UUID, customer_id: UUID, command: NewVehicle) -> Vehicle:
+        vehicle = Vehicle(
+            id=uuid4(),
+            customer_id=customer_id,
+            brand=normalize_brand(command.brand),
+            model=normalize_model(command.model),
+            type=given(command.type, normalize_type),
+            color=given(command.color, normalize_color),
+            plates=given(command.plates, normalize_plates),
+            vin=given(command.vin, normalize_vin),
+            engine_number=given(command.engine_number, normalize_engine_number),
+            created_at=self._clock(),
+        )
+        self._customers.ensure_exists(customer_id)
+        self._vehicles.add(vehicle)
+        self._audit.record(
+            actor_id=actor_id,
+            action=AuditAction.CREATE,
+            entity_type=AUDIT_ENTITY,
+            entity_id=vehicle.id,
+            after=vehicle.audit_snapshot(),
+        )
+        return vehicle
+
+
 class CreateVehicle:
     def __init__(
         self,
@@ -62,34 +108,11 @@ class CreateVehicle:
         clock: Clock = utc_now,
     ) -> None:
         self._uow = uow
-        self._vehicles = vehicles
-        self._customers = customers
-        self._audit = audit
-        self._clock = clock
+        self._registrar = VehicleRegistrar(vehicles, customers, audit, clock)
 
     def __call__(self, actor_id: UUID, command: CreateVehicleCommand) -> Vehicle:
-        vehicle = Vehicle(
-            id=uuid4(),
-            customer_id=command.customer_id,
-            brand=normalize_brand(command.brand),
-            model=normalize_model(command.model),
-            type=given(command.type, normalize_type),
-            color=given(command.color, normalize_color),
-            plates=given(command.plates, normalize_plates),
-            vin=given(command.vin, normalize_vin),
-            engine_number=given(command.engine_number, normalize_engine_number),
-            created_at=self._clock(),
-        )
         with self._uow:
-            self._customers.ensure_exists(vehicle.customer_id)
-            self._vehicles.add(vehicle)
-            self._audit.record(
-                actor_id=actor_id,
-                action=AuditAction.CREATE,
-                entity_type=AUDIT_ENTITY,
-                entity_id=vehicle.id,
-                after=vehicle.audit_snapshot(),
-            )
+            vehicle = self._registrar.register(actor_id, command.customer_id, command)
             self._uow.commit()
         return vehicle
 

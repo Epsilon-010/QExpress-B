@@ -51,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(vehicles.router)
     api.include_router(orders.concepts_router)
     api.include_router(orders.router)
+    api.include_router(orders.receptions_router)
     api.include_router(audit.router)
     api.include_router(tracking.router)
     app.include_router(api)

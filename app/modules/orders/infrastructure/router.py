@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.modules.auth.infrastructure.dependencies import require_role
+from app.modules.orders.application.receive_vehicle import ReceiveVehicle
 from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddPayment,
@@ -45,6 +46,7 @@ from app.modules.orders.infrastructure.dependencies import (
     get_get_order,
     get_list_inventory_concepts,
     get_list_orders,
+    get_receive_vehicle,
     get_record_notification,
     get_remove_damage_mark,
     get_replace_inventory,
@@ -63,6 +65,7 @@ from app.modules.orders.infrastructure.schemas import (
     OrderCreate,
     OrderOut,
     OrderPage,
+    OrderReceive,
     OrderStatusChange,
     OrderUpdate,
     PaymentCancel,
@@ -87,6 +90,14 @@ router = APIRouter(
 )
 concepts_router = APIRouter(
     prefix="/inventory-concepts",
+    tags=["orders"],
+    dependencies=[Depends(require_office)],
+    responses=problem_responses(401, 403),
+)
+
+# Its own address: under `/orders` it would be read as the id of an order.
+receptions_router = APIRouter(
+    prefix="/receptions",
     tags=["orders"],
     dependencies=[Depends(require_office)],
     responses=problem_responses(401, 403),
@@ -125,6 +136,14 @@ def create_order(
     body: OrderCreate, actor: Actor, use_case: Annotated[CreateOrder, Depends(get_create_order)]
 ) -> OrderOut:
     """Receive a vehicle. The order starts as `received` with the next folio and the caller as advisor."""
+    return OrderOut.from_domain(use_case(actor.id, body.to_command()))
+
+
+@receptions_router.post("", status_code=201, responses=problem_responses(404, 409))
+def receive_vehicle(
+    body: OrderReceive, actor: Actor, use_case: Annotated[ReceiveVehicle, Depends(get_receive_vehicle)]
+) -> OrderOut:
+    """Receive a vehicle, registering the customer and the vehicle that are new. A repeated `request_id` stores once."""
     return OrderOut.from_domain(use_case(actor.id, body.to_command()))
 
 

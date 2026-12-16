@@ -6,6 +6,9 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StrictBool
 
+from app.modules.customers.infrastructure.schemas import CustomerCreate
+from app.modules.orders.application.opening import Reception
+from app.modules.orders.application.receive_vehicle import ReceiveVehicleCommand
 from app.modules.orders.application.use_cases import (
     AddDamageMarkCommand,
     AddPaymentCommand,
@@ -55,6 +58,7 @@ from app.modules.orders.domain.work import (
     WorkStatus,
     WorkTotals,
 )
+from app.modules.vehicles.infrastructure.schemas import NewVehicleIn
 from app.shared.domain.pagination import Page
 from app.shared.infrastructure.http.fields import (
     OPTIONAL_TEXT_PATTERN,
@@ -107,17 +111,9 @@ StatusNote = Annotated[str, Field(min_length=1, max_length=MAX_STATUS_NOTE_LENGT
 AmountCents = Annotated[int, Field(ge=1, le=MAX_PAYMENT_CENTS), BeforeValidator(_json_number)]
 
 
-class OrderCreate(Input):
-    """The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.
+class ReceptionIn(Input):
+    """How the vehicle arrives; what is not known yet can be written later in the order."""
 
-    `received_at` is now when missing and cannot be in the future (409); `promised_at` cannot be before
-    it (409). Dates carry their time zone.
-    Blank optional text is stored as no value. The vehicle has to belong to the customer and cannot have
-    another order that is neither delivered nor cancelled (409).
-    """
-
-    customer_id: UUID
-    vehicle_id: UUID
     received_at: Moment | None = None
     promised_at: Moment | None = None
     odometer_km: OdometerKm | None = None
@@ -128,10 +124,8 @@ class OrderCreate(Input):
     notes: Notes | None = None
     payment_method: PaymentMethodText | None = None
 
-    def to_command(self) -> CreateOrderCommand:
-        return CreateOrderCommand(
-            customer_id=self.customer_id,
-            vehicle_id=self.vehicle_id,
+    def to_reception(self) -> Reception:
+        return Reception(
             received_at=self.received_at,
             promised_at=self.promised_at,
             odometer_km=self.odometer_km,
@@ -141,6 +135,45 @@ class OrderCreate(Input):
             notify_phone=self.notify_phone,
             notes=self.notes,
             payment_method=self.payment_method,
+        )
+
+
+class OrderCreate(ReceptionIn):
+    """The reception of a vehicle. The advisor is the signed-in user and the folio is assigned by the system.
+
+    `received_at` is now when missing and cannot be in the future (409); `promised_at` cannot be before
+    it (409). Dates carry their time zone.
+    Blank optional text is stored as no value. The vehicle has to belong to the customer and cannot have
+    another order that is neither delivered nor cancelled (409).
+    """
+
+    customer_id: UUID
+    vehicle_id: UUID
+
+    def to_command(self) -> CreateOrderCommand:
+        return CreateOrderCommand(customer_id=self.customer_id, vehicle_id=self.vehicle_id, **vars(self.to_reception()))
+
+
+class OrderReceive(ReceptionIn):
+    """The reception of a vehicle with whatever is not registered yet, stored together or not at all.
+
+    `customer` and `vehicle` are the id of a registered one or the data of a new one; the rules of the
+    order are the ones of `OrderCreate`.
+
+    `request_id` is an id the caller makes up for this reception. Sending the same request again
+    answers like the first time and stores nothing else; the same id with other data, once stored, is a 409.
+    """
+
+    request_id: UUID
+    customer: UUID | CustomerCreate
+    vehicle: UUID | NewVehicleIn
+
+    def to_command(self) -> ReceiveVehicleCommand:
+        return ReceiveVehicleCommand(
+            request_id=self.request_id,
+            customer=self.customer if isinstance(self.customer, UUID) else self.customer.to_command(),
+            vehicle=self.vehicle if isinstance(self.vehicle, UUID) else self.vehicle.to_new_vehicle(),
+            reception=self.to_reception(),
         )
 
 

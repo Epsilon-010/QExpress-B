@@ -6,8 +6,10 @@ from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from app.modules.audit.infrastructure.composition import build_audit_trail
-from app.modules.customers.application.use_cases import CustomerLookup
+from app.modules.customers.application.use_cases import CustomerLookup, CustomerRegistrar
 from app.modules.customers.infrastructure.repository import SqlAlchemyCustomerRepository
+from app.modules.orders.application.opening import OrderOpening
+from app.modules.orders.application.receive_vehicle import ReceiveVehicle
 from app.modules.orders.application.use_cases import (
     AddDamageMark,
     AddPayment,
@@ -32,7 +34,7 @@ from app.modules.orders.application.use_cases import (
 from app.modules.orders.infrastructure.repository import SqlAlchemyInventoryCatalog, SqlAlchemyOrderRepository
 from app.modules.users.application.use_cases import UserLookup
 from app.modules.users.infrastructure.repository import SqlAlchemyUserRepository
-from app.modules.vehicles.application.use_cases import VehicleLookup
+from app.modules.vehicles.application.use_cases import VehicleLookup, VehicleRegistrar
 from app.modules.vehicles.infrastructure.repository import SqlAlchemyVehicleRepository
 from app.modules.workers.application.use_cases import WorkerLookup
 from app.modules.workers.infrastructure.repository import SqlAlchemyWorkerRepository
@@ -96,15 +98,25 @@ def get_get_order(session: SessionDep, details: DetailsDep) -> GetOrder:
     return GetOrder(SqlAlchemyOrderRepository(session), details)
 
 
+def _opening(session: Session, clock: Clock) -> OrderOpening:
+    return OrderOpening(
+        SqlAlchemyOrderRepository(session), _customers(session), _vehicles(session), build_audit_trail(session), clock
+    )
+
+
 def get_create_order(session: SessionDep, details: DetailsDep, clock: ClockDep) -> CreateOrder:
-    return CreateOrder(
+    return CreateOrder(SqlAlchemyUnitOfWork(session), _opening(session, clock), details)
+
+
+def get_receive_vehicle(session: SessionDep, details: DetailsDep, clock: ClockDep) -> ReceiveVehicle:
+    audit = build_audit_trail(session)
+    return ReceiveVehicle(
         SqlAlchemyUnitOfWork(session),
         SqlAlchemyOrderRepository(session),
-        _customers(session),
-        _vehicles(session),
+        _opening(session, clock),
+        CustomerRegistrar(SqlAlchemyCustomerRepository(session), audit, clock),
+        VehicleRegistrar(SqlAlchemyVehicleRepository(session), _customers(session), audit, clock),
         details,
-        build_audit_trail(session),
-        clock,
     )
 
 

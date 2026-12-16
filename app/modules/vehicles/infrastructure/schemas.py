@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.modules.vehicles.application.use_cases import CreateVehicleCommand, UpdateVehicleCommand
+from app.modules.vehicles.application.use_cases import CreateVehicleCommand, NewVehicle, UpdateVehicleCommand
 from app.modules.vehicles.domain.vehicle import (
     MAX_BRAND_LENGTH,
     MAX_COLOR_LENGTH,
@@ -29,10 +29,9 @@ Vin = Annotated[str, Field(pattern=blank_or(rf" *{VIN_PATTERN} *"))]
 EngineNumber = Annotated[str, Field(max_length=MAX_ENGINE_NUMBER_LENGTH, pattern=OPTIONAL_TEXT_PATTERN)]
 
 
-class VehicleCreate(Input):
+class NewVehicleIn(Input):
     """Blank optional text is stored as no value. Plates and VIN are stored uppercase; plates lose spaces and dashes."""
 
-    customer_id: UUID
     brand: Brand
     model: Model
     type: VehicleType | None = None
@@ -40,6 +39,23 @@ class VehicleCreate(Input):
     plates: Plates | None = None
     vin: Vin | None = None
     engine_number: EngineNumber | None = None
+
+    def to_new_vehicle(self) -> NewVehicle:
+        return NewVehicle(
+            brand=self.brand,
+            model=self.model,
+            type=self.type,
+            color=self.color,
+            plates=self.plates,
+            vin=self.vin,
+            engine_number=self.engine_number,
+        )
+
+
+class VehicleCreate(NewVehicleIn):
+    """Blank optional text is stored as no value. Plates and VIN are stored uppercase; plates lose spaces and dashes."""
+
+    customer_id: UUID
 
     def to_command(self) -> CreateVehicleCommand:
         return CreateVehicleCommand(
