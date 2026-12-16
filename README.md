@@ -56,6 +56,7 @@ list, create, read and update routes and no delete: a worker is deactivated with
 - In an update a missing or `null` field is left as it is; an empty string clears an optional field.
 - Plates are stored uppercase without spaces or dashes, the VIN and the RFC uppercase. A VIN can belong
   to one vehicle only (409 otherwise); customers may share name and phone.
+- A customer needs only a `name`; `phone`, `address`, `postal_code` and `rfc` are optional.
 - The owner of a vehicle (`customer_id`) cannot change while it has an order that is neither delivered
   nor cancelled (409). The rest of the vehicle can.
 - Every create and update writes its audit entry in the same transaction.
@@ -165,8 +166,8 @@ wait for each other. An unknown order answers 404.
   `cancel`).
 - `POST /orders/{id}/notifications` takes `{"channel", "phone", "notified_at"}` and writes down that
   the customer was told the vehicle is ready (201). `channel` is `call` or `message`. `phone` is the
-  `notify_phone` of the order, or the customer's phone, when missing. `notified_at` is now when
-  missing and cannot be before `received_at` nor in the future (409). Only a `finished` or
+  `notify_phone` of the order, or the customer's phone, when missing; with none of them it is a 409.
+  `notified_at` is now when missing and cannot be before `received_at` nor in the future (409). Only a `finished` or
   `notified` order takes a notice (409 otherwise); the notice of a `finished` order moves it to
   `notified`, with its step of the timeline. An order holds at most 50 notices (409 beyond that).
   The audit trail gets a `create` of `order_notification` and, when the order moved, its

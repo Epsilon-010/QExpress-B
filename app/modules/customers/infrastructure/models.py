@@ -17,7 +17,7 @@ class CustomerModel(UUIDPrimaryKey, CreatedAt, Base):
     __tablename__ = "customers"
 
     name: Mapped[str] = mapped_column(String(MAX_NAME_LENGTH))
-    phone: Mapped[str] = mapped_column(String(MAX_PHONE_LENGTH))
+    phone: Mapped[str | None] = mapped_column(String(MAX_PHONE_LENGTH))
     address: Mapped[str | None] = mapped_column(String(MAX_ADDRESS_LENGTH))
     postal_code: Mapped[str | None] = mapped_column(String(POSTAL_CODE_LENGTH))
     rfc: Mapped[str | None] = mapped_column(String(MAX_RFC_LENGTH))

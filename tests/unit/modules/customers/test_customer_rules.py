@@ -143,8 +143,9 @@ def test_a_search_matches_name_or_rfc_as_text_and_the_phone_by_its_digits(raw: s
     assert criteria.matches(_customer()) is found
 
 
-def test_a_search_does_not_fail_on_a_customer_without_rfc() -> None:
-    criteria = CustomerSearch.parse("xaxx")
+@pytest.mark.parametrize("raw", ["xaxx", "555"])
+def test_a_search_does_not_fail_on_a_customer_without_phone_or_rfc(raw: str) -> None:
+    criteria = CustomerSearch.parse(raw)
 
     assert criteria is not None
-    assert criteria.matches(_customer(rfc=None)) is False
+    assert criteria.matches(_customer(phone=None, rfc=None)) is False

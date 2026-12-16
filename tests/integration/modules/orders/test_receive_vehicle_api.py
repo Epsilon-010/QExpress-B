@@ -174,13 +174,47 @@ def test_the_same_reception_sent_many_times_at_once_is_stored_once(concurrent_ap
         assert _stored(session) == (1, 1, 1, 1, 3)
 
 
+def test_a_customer_is_received_with_only_a_name(staff_client: TestClient, session: Session) -> None:
+    response = staff_client.post(RECEPTION, json=_body(customer={"name": "Guest 1"}))
+
+    assert response.status_code == 201
+    customer = response.json()["customer"]
+    assert (customer["name"], customer["phone"], customer["rfc"]) == ("Guest 1", None, None)
+    assert _stored(session) == (1, 1, 1, 1, 3)
+
+
+def test_one_id_sent_at_once_with_different_data_stores_only_one_of_them(
+    concurrent_app: FastAPI, engine: Engine
+) -> None:
+    with Session(engine, expire_on_commit=False) as session:
+        staff = store_user(session, STAFF_EMAIL)
+    attempts = 8
+    barrier = Barrier(attempts)
+    body = _body()
+    bodies = [body, body | {"notes": "Other notes"}]
+
+    def receive(index: int) -> int:
+        with TestClient(concurrent_app, base_url=BASE_URL) as client:
+            assert login(client, staff.email).status_code == 200
+            barrier.wait(timeout=60)
+            response = client.post(RECEPTION, json=bodies[index % 2])
+            return int(response.status_code)
+
+    with ThreadPoolExecutor(attempts) as pool:
+        codes = sorted(pool.map(receive, range(attempts)))
+
+    assert codes == [201] * (attempts // 2) + [409] * (attempts // 2)
+    with Session(engine) as session:
+        assert _stored(session) == (1, 1, 1, 1, 3)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         {"request_id": None},
         {"customer": None},
         {"vehicle": None},
-        {"customer": {"name": "Guest 1"}},
+        {"customer": {"phone": "5551234567"}},
         {"customer": NEW_CUSTOMER | {"id": "1"}},
         {"vehicle": {"brand": "Nissan"}},
         {"vehicle": NEW_VEHICLE | {"customer_id": str(uuid4())}},

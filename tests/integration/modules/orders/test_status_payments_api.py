@@ -515,6 +515,28 @@ def test_notifying_a_finished_order_stores_the_notice_moves_it_to_notified_and_a
     assert moved.changes == {"status": {"before": "finished", "after": "notified"}}
 
 
+def test_a_notice_needs_a_phone_when_neither_the_order_nor_the_customer_has_one(
+    admin_client: TestClient, session: Session
+) -> None:
+    vehicle = store_vehicle(session, store_customer(session, "Guest 1", phone=None).id)
+    order = _order(admin_client, vehicle)
+    _reach(admin_client, order["id"], "finished")
+    entries = len(audit_rows(session))
+
+    refused = _notify(admin_client, order["id"])
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "There is no phone to notify"
+    assert len(audit_rows(session)) == entries
+    assert _read(admin_client, order["id"])["status"] == "finished"
+    written = _ok(_notify(admin_client, order["id"], phone="555 222 3333"), 201)
+    assert (written["status"], written["customer"]["phone"]) == ("notified", None)
+    # The copy a closed order keeps has no phone either.
+    delivered = _ok(admin_client.post(f"{ORDERS}/{order['id']}/status", json={"status": "delivered"}))
+    assert delivered["customer"]["phone"] is None
+    assert _read(admin_client, order["id"])["customer"]["phone"] is None
+
+
 def test_a_notified_order_takes_more_notices_oldest_first_without_another_step_of_the_timeline(
     admin_client: TestClient, vehicle: Vehicle, spare_vehicle: Vehicle, session: Session, clock: FixedClock
 ) -> None:

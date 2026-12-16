@@ -16,7 +16,7 @@ from app.modules.vehicles.domain.vehicle import Vehicle
 class CustomerRecord:
     id: UUID
     name: str
-    phone: str
+    phone: str | None
     address: str | None
     postal_code: str | None
     rfc: str | None
