@@ -209,7 +209,7 @@
       },
       "CustomerCreate": {
         "additionalProperties": false,
-        "description": "Blank address, postal code or RFC is stored as no value.",
+        "description": "Only the name is required; any other field that is blank is stored as no value.",
         "properties": {
           "address": {
             "anyOf": [
@@ -232,10 +232,17 @@
             "type": "string"
           },
           "phone": {
-            "maxLength": 20,
-            "pattern": "^[ +\\-()]*(?:[0-9][ +\\-()]*){7,}$",
-            "title": "Phone",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^(?:[ +\\-()]*(?:[0-9][ +\\-()]*){7,}| *)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           },
           "postal_code": {
             "anyOf": [
@@ -263,8 +270,7 @@
           }
         },
         "required": [
-          "name",
-          "phone"
+          "name"
         ],
         "title": "CustomerCreate",
         "type": "object"
@@ -297,8 +303,15 @@
             "type": "string"
           },
           "phone": {
-            "title": "Phone",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           },
           "postal_code": {
             "anyOf": [
@@ -381,8 +394,15 @@
             "type": "string"
           },
           "phone": {
-            "title": "Phone",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           },
           "postal_code": {
             "anyOf": [
@@ -420,7 +440,7 @@
       },
       "CustomerUpdate": {
         "additionalProperties": false,
-        "description": "Send only the fields to change; a missing or null field is left as it is.\n\nAn empty string clears the address, the postal code or the RFC.",
+        "description": "Send only the fields to change; a missing or null field is left as it is.\n\nAn empty string clears any field but the name.",
         "properties": {
           "address": {
             "anyOf": [
@@ -453,7 +473,7 @@
             "anyOf": [
               {
                 "maxLength": 20,
-                "pattern": "^[ +\\-()]*(?:[0-9][ +\\-()]*){7,}$",
+                "pattern": "^(?:[ +\\-()]*(?:[0-9][ +\\-()]*){7,}| *)$",
                 "type": "string"
               },
               {
@@ -966,7 +986,7 @@
       },
       "NotificationCreate": {
         "additionalProperties": false,
-        "description": "A notice to the customer that the vehicle is ready; only a `finished` or `notified` order takes one (409).\n\n`phone` is the phone to notify of the order, or the customer's, when missing. `notified_at` is\nnow when missing; it cannot be before the reception nor in the future (409). An order holds a\nlimited number of notices, cancelled ones included (409 beyond it).",
+        "description": "A notice to the customer that the vehicle is ready; only a `finished` or `notified` order takes one (409).\n\n`phone` is the phone to notify of the order, or the customer's, when missing; with none of them it\nis a 409. `notified_at` is now when missing; it cannot be before the reception nor in the future\n(409). An order holds a limited number of notices, cancelled ones included (409 beyond it).",
         "properties": {
           "channel": {
             "$ref": "#/components/schemas/NotificationChannel"
