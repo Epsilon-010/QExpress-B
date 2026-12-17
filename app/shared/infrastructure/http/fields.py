@@ -5,6 +5,7 @@ may be stricter than its rule (it allows plain spaces around a value, the rule t
 """
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,8 +21,6 @@ OPTIONAL_TEXT_PATTERN = rf"^[^{_CONTROL}]*$"
 MAX_SEARCH_LENGTH = 100
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
-# Far beyond any real listing; without a bound a huge number would overflow the database's integer.
-MAX_PAGE_OFFSET = 2**31 - 1
 
 
 def blank_or(pattern: str) -> str:
@@ -45,4 +44,6 @@ SearchText = Annotated[
     ),
 ]
 PageLimit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE, description="Rows per page")]
-PageOffset = Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET, description="Rows to skip")]
+PageCursor = Annotated[
+    UUID | None, Query(description="The `next_cursor` of the page before; the first page when it is missing")
+]

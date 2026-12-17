@@ -58,7 +58,7 @@ def test_staff_can_use_every_customers_route(staff_client: TestClient, staff: Us
     updated = staff_client.patch(f"{CUSTOMERS}/{customer_id}", json={"name": "Customer 9"})
 
     assert (created.status_code, listed.status_code, read.status_code, updated.status_code) == (201, 200, 200, 200)
-    assert listed.json() == {"items": [created.json()], "total": 1}
+    assert listed.json() == {"items": [created.json()], "total": 1, "next_cursor": None}
     assert read.json() == created.json()
     assert updated.json() == created.json() | {"name": "Customer 9"}
     assert [audit_summary(entry) for entry in audit_rows(session)] == [
@@ -117,7 +117,7 @@ def test_a_customer_needs_only_a_name_and_blank_optional_text_is_stored_as_null(
         assert (row.phone, row.address, row.postal_code, row.rfc) == (None, None, None, None)
         assert {response.json()[key] for key in ("phone", "address", "postal_code", "rfc")} == {None}
     # A search written like a phone skips them instead of failing.
-    assert admin_client.get(CUSTOMERS, params={"q": "555"}).json() == {"items": [], "total": 0}
+    assert admin_client.get(CUSTOMERS, params={"q": "555"}).json() == {"items": [], "total": 0, "next_cursor": None}
 
 
 def test_several_customers_may_share_the_same_name_and_phone(admin_client: TestClient, session: Session) -> None:
@@ -165,16 +165,16 @@ def test_customers_are_listed_by_name_in_pages_and_the_total_counts_every_match(
     other = store_customer(session, "Other")
 
     everything = admin_client.get(CUSTOMERS)
-    page = admin_client.get(CUSTOMERS, params={"q": "customer", "limit": 2, "offset": 1})
-    beyond = admin_client.get(CUSTOMERS, params={"q": "customer", "offset": 3})
+    page = admin_client.get(CUSTOMERS, params={"q": "customer", "limit": 2, "cursor": str(first.id)})
+    beyond = admin_client.get(CUSTOMERS, params={"q": "customer", "cursor": str(third.id)})
 
     assert everything.status_code == 200
-    assert set(everything.json()) == {"items", "total"}
+    assert set(everything.json()) == {"items", "total", "next_cursor"}
     assert _ids(everything.json()) == [str(first.id), str(second.id), str(third.id), str(other.id)]
     assert everything.json()["total"] == 4
     assert all(set(customer) == CUSTOMER_FIELDS for customer in everything.json()["items"])
     assert (_ids(page.json()), page.json()["total"]) == ([str(second.id), str(third.id)], 3)
-    assert beyond.json() == {"items": [], "total": 3}
+    assert beyond.json() == {"items": [], "total": 3, "next_cursor": None}
     assert admin_client.get(f"{CUSTOMERS}/{other.id}").json() == everything.json()["items"][3]
 
 
@@ -217,7 +217,7 @@ def test_search_wildcards_are_taken_literally(admin_client: TestClient, session:
     response = admin_client.get(CUSTOMERS, params={"q": q})
 
     assert response.status_code == 200
-    assert response.json() == {"items": [], "total": 0}
+    assert response.json() == {"items": [], "total": 0, "next_cursor": None}
 
 
 @pytest.mark.parametrize(
@@ -225,8 +225,7 @@ def test_search_wildcards_are_taken_literally(admin_client: TestClient, session:
     [
         ({"limit": 0}, "limit"),
         ({"limit": 101}, "limit"),
-        ({"offset": -1}, "offset"),
-        ({"offset": 10**30}, "offset"),
+        ({"cursor": "1"}, "cursor"),
         ({"q": "x" * 101}, "q"),
         ({"q": "bad\x00text"}, "q"),
     ],
@@ -239,7 +238,7 @@ def test_an_invalid_listing_parameter_is_a_422(admin_client: TestClient, params:
 
 
 def test_the_largest_page_has_100_customers(admin_client: TestClient) -> None:
-    assert admin_client.get(CUSTOMERS, params={"limit": 100, "offset": 0}).status_code == 200
+    assert admin_client.get(CUSTOMERS, params={"limit": 100}).status_code == 200
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])
@@ -352,7 +351,7 @@ def test_a_customer_cannot_be_deleted(admin_client: TestClient, session: Session
 def test_every_customers_route_documents_its_error_answers(app: FastAPI) -> None:
     document = app.openapi()
     expected = {
-        ("get", CUSTOMERS): {"200", "401", "403"},
+        ("get", CUSTOMERS): {"200", "401", "403", "404"},
         ("post", CUSTOMERS): {"201", "401", "403"},
         ("get", f"{CUSTOMERS}/{{customer_id}}"): {"200", "401", "403", "404"},
         ("patch", f"{CUSTOMERS}/{{customer_id}}"): {"200", "401", "403", "404"},
@@ -365,4 +364,4 @@ def test_every_customers_route_documents_its_error_answers(app: FastAPI) -> None
     assert document["components"]["schemas"]["CustomerCreate"]["additionalProperties"] is False
     assert document["components"]["schemas"]["CustomerUpdate"]["additionalProperties"] is False
     assert set(document["components"]["schemas"]["CustomerOut"]["properties"]) == CUSTOMER_FIELDS
-    assert set(document["components"]["schemas"]["CustomerPage"]["properties"]) == {"items", "total"}
+    assert set(document["components"]["schemas"]["CustomerPage"]["properties"]) == {"items", "total", "next_cursor"}

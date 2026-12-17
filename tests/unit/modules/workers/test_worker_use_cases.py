@@ -16,6 +16,7 @@ from app.modules.workers.application.use_cases import (
 from app.modules.workers.domain.errors import WorkerInactiveError, WorkerNotFoundError
 from app.modules.workers.domain.worker import Worker
 from app.shared.domain.errors import InvalidValueError
+from app.shared.domain.pagination import Page
 from tests.unit.modules.fakes import FakeUnitOfWork, FixedClock, InMemoryAuditLog, InMemoryWorkers, audit_trail
 
 ACTOR = uuid4()
@@ -185,9 +186,9 @@ def test_workers_are_read_one_by_one_and_listed_by_name_optionally_by_active_fla
     third = world.create(name="Worker 3")
 
     assert GetWorker(world.workers)(second.id) == second
-    assert ListWorkers(world.workers)() == [first, second, third]
-    assert ListWorkers(world.workers)(active=True) == [first, third]
-    assert ListWorkers(world.workers)(active=False) == [second]
+    assert ListWorkers(world.workers)(active=None, limit=25, after=None).items == [first, second, third]
+    assert ListWorkers(world.workers)(active=True, limit=1, after=None) == Page([first], 2, first.id)
+    assert ListWorkers(world.workers)(active=False, limit=25, after=None).items == [second]
 
 
 def test_other_modules_assign_only_a_worker_that_exists_and_is_active() -> None:

@@ -12,6 +12,7 @@ from app.modules.workers.domain.worker import AUDIT_ENTITY, Worker, normalize_na
 from app.shared.application.fields import changed, given
 from app.shared.application.unit_of_work import UnitOfWork
 from app.shared.domain.clock import Clock, utc_now
+from app.shared.domain.pagination import Page
 from app.shared.domain.phone import normalize_optional_phone
 
 
@@ -66,8 +67,8 @@ class ListWorkers:
     def __init__(self, workers: WorkerRepository) -> None:
         self._workers = workers
 
-    def __call__(self, active: bool | None = None) -> list[Worker]:
-        return self._workers.list_all(active)
+    def __call__(self, *, active: bool | None, limit: int, after: UUID | None) -> Page[Worker]:
+        return self._workers.search(active, limit, after)
 
 
 class GetWorker:

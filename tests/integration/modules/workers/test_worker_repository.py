@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.workers.infrastructure.models import WorkerModel
 from app.modules.workers.infrastructure.repository import SqlAlchemyWorkerRepository
+from app.shared.domain.pagination import Page
 from tests.integration.modules.support import store_worker, stored_row
 
 
@@ -53,6 +54,6 @@ def test_workers_are_listed_by_name_ignoring_case_and_filtered_by_active_flag(se
     first = store_worker(session, "worker 1")
     third = store_worker(session, "Worker 3")
 
-    assert workers.list_all() == [first, second, third]
-    assert workers.list_all(active=True) == [first, third]
-    assert workers.list_all(active=False) == [second]
+    assert workers.search(None, 25, None) == Page([first, second, third], 3)
+    assert workers.search(True, 25, None) == Page([first, third], 2)
+    assert workers.search(False, 25, None) == Page([second], 1)

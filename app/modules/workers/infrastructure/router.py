@@ -14,7 +14,8 @@ from app.modules.workers.infrastructure.dependencies import (
     get_list_workers,
     get_update_worker,
 )
-from app.modules.workers.infrastructure.schemas import WorkerCreate, WorkerOut, WorkerUpdate
+from app.modules.workers.infrastructure.schemas import WorkerCreate, WorkerOut, WorkerPage, WorkerUpdate
+from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 from app.shared.infrastructure.http.problems import problem_responses
 
 require_office = require_role(Role.ADMIN, Role.STAFF)
@@ -25,14 +26,16 @@ router = APIRouter(
 )
 
 
-@router.get("")
+@router.get("", responses=problem_responses(404))
 def list_workers(
     use_case: Annotated[ListWorkers, Depends(get_list_workers)],
     active: Annotated[
         bool | None, Query(description="Only the active (true) or only the inactive (false) ones")
     ] = None,
-) -> list[WorkerOut]:
-    return [WorkerOut.from_domain(worker) for worker in use_case(active)]
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
+    cursor: PageCursor = None,
+) -> WorkerPage:
+    return WorkerPage.from_domain(use_case(active=active, limit=limit, after=cursor))
 
 
 @router.post("", status_code=201)

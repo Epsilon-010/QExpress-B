@@ -18,6 +18,8 @@ class AuditLogModel(UUIDPrimaryKey, CreatedAt, Base):
     __table_args__ = (
         CheckConstraint(f"action IN ({_ACTIONS})", name="action"),
         Index("ix_audit_log_entity", "entity_type", "entity_id"),
+        # The order the trail is read in.
+        Index("ix_audit_log_created_at_id", "created_at", "id"),
     )
 
     # No cascade: a user that acted cannot be deleted, only deactivated.

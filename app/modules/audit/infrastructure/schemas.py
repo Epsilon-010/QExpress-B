@@ -53,7 +53,7 @@ class AuditEntryOut(BaseModel):
 
 
 class AuditPage(BaseModel):
-    """`total` counts every match, not only the ones in `items`.
+    """`total` counts every match, not only the ones in `items`; `next_cursor` is null on the last page.
 
     `names` goes from the id of each user, customer, vehicle, worker or inventory concept these
     entries mention to its current name; a record that was deleted is not there.
@@ -61,6 +61,7 @@ class AuditPage(BaseModel):
 
     items: list[AuditEntryOut]
     total: int
+    next_cursor: UUID | None
     names: dict[str, str]
 
     @classmethod
@@ -68,5 +69,6 @@ class AuditPage(BaseModel):
         return cls(
             items=[AuditEntryOut.from_domain(line) for line in report.lines],
             total=report.total,
+            next_cursor=report.next_cursor,
             names={str(record_id): name for record_id, name in report.names.items()},
         )

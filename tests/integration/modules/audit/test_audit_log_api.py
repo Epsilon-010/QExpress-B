@@ -131,7 +131,7 @@ def test_the_newest_entries_come_first_in_pages(admin_client: TestClient, admin:
     oldest, newest, middle = (str(_store_entry(session, admin, minutes)) for minutes in (0, 9, 5))
 
     assert _ids(_read(admin_client)) == [newest, middle, oldest]
-    page = _read(admin_client, limit=1, offset=1)
+    page = _read(admin_client, limit=1, cursor=newest)
     assert (_ids(page), page["total"]) == ([middle], 3)
 
 
@@ -140,9 +140,11 @@ def test_entries_of_the_same_instant_never_repeat_between_pages(
 ) -> None:
     stored = {str(_store_entry(session, admin)) for _ in range(6)}
 
-    read = [_ids(_read(admin_client, limit=2, offset=offset)) for offset in (0, 2, 4)]
+    first = _read(admin_client, limit=2)
+    second = _read(admin_client, limit=2, cursor=first["next_cursor"])
+    third = _read(admin_client, limit=2, cursor=second["next_cursor"])
 
-    assert {entry for page in read for entry in page} == stored
+    assert {entry for page in (first, second, third) for entry in _ids(page)} == stored
 
 
 def test_the_log_is_filtered_by_user_action_and_kind_of_record(
@@ -156,7 +158,7 @@ def test_the_log_is_filtered_by_user_action_and_kind_of_record(
     assert _ids(_read(admin_client, action="update")) == [update]
     assert _ids(_read(admin_client, entity_type="customer")) == [customer]
     assert _ids(_read(admin_client, user_id=staff.id, entity_type="worker")) == [update]
-    assert _read(admin_client, user_id=uuid4()) == {"items": [], "total": 0, "names": {}}
+    assert _read(admin_client, user_id=uuid4()) == {"items": [], "total": 0, "next_cursor": None, "names": {}}
 
 
 @pytest.mark.parametrize(

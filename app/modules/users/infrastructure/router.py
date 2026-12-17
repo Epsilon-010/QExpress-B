@@ -15,7 +15,8 @@ from app.modules.users.infrastructure.dependencies import (
     get_list_users,
     get_update_user,
 )
-from app.modules.users.infrastructure.schemas import UserCreate, UserOut, UserUpdate
+from app.modules.users.infrastructure.schemas import UserCreate, UserOut, UserPage, UserUpdate
+from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageCursor, PageLimit
 from app.shared.infrastructure.http.problems import problem_responses
 
 require_admin = require_role(Role.ADMIN)
@@ -26,9 +27,13 @@ router = APIRouter(
 )
 
 
-@router.get("")
-def list_users(use_case: Annotated[ListUsers, Depends(get_list_users)]) -> list[UserOut]:
-    return [UserOut.from_domain(user) for user in use_case()]
+@router.get("", responses=problem_responses(404))
+def list_users(
+    use_case: Annotated[ListUsers, Depends(get_list_users)],
+    limit: PageLimit = DEFAULT_PAGE_SIZE,
+    cursor: PageCursor = None,
+) -> UserPage:
+    return UserPage.from_domain(use_case(limit=limit, after=cursor))
 
 
 @router.post("", status_code=201, responses=problem_responses(409))

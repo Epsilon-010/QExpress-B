@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.modules.users.domain.errors import EmailAlreadyInUseError, UserHasActivityError
 from app.modules.users.domain.user import Role, User
 from app.modules.users.infrastructure.models import UserModel
+from app.shared.domain.pagination import Page
+from app.shared.infrastructure.paging import read_page
 
 _EMAIL_CONSTRAINT = "uq_users_email"
 
@@ -96,11 +98,9 @@ class SqlAlchemyUserRepository:
             _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
         ]
 
-    def list_all(self) -> list[User]:
-        statement = select(UserModel).order_by(UserModel.created_at, UserModel.id)
-        return [
-            _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
-        ]
+    def search(self, limit: int, after: UUID | None) -> Page[User]:
+        keys = (UserModel.created_at, UserModel.id)
+        return read_page(self._session, UserModel, _to_domain, keys=keys, limit=limit, after=after)
 
     def delete(self, user_id: UUID) -> None:
         model = self._one(select(UserModel).where(UserModel.id == user_id))

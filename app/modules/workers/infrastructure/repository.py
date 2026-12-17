@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.modules.workers.domain.worker import Worker
 from app.modules.workers.infrastructure.models import WorkerModel
+from app.shared.domain.pagination import Page
+from app.shared.infrastructure.paging import read_page
 
 
 def _to_domain(model: WorkerModel) -> Worker:
@@ -66,10 +68,13 @@ class SqlAlchemyWorkerRepository:
             _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
         ]
 
-    def list_all(self, active: bool | None = None) -> list[Worker]:
-        statement = select(WorkerModel).order_by(func.lower(WorkerModel.name), WorkerModel.id)
-        if active is not None:
-            statement = statement.where(WorkerModel.is_active.is_(active))
-        return [
-            _to_domain(model) for model in self._session.scalars(statement.execution_options(populate_existing=True))
-        ]
+    def search(self, active: bool | None, limit: int, after: UUID | None) -> Page[Worker]:
+        return read_page(
+            self._session,
+            WorkerModel,
+            _to_domain,
+            conditions=[] if active is None else [WorkerModel.is_active.is_(active)],
+            keys=(func.lower(WorkerModel.name), WorkerModel.id),
+            limit=limit,
+            after=after,
+        )

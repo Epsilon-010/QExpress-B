@@ -76,7 +76,7 @@ from app.modules.orders.infrastructure.schemas import (
     WorkItemUpdate,
 )
 from app.modules.users.domain.user import Role, User
-from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageLimit, PageOffset, SearchText
+from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageCursor, PageLimit, SearchText
 from app.shared.infrastructure.http.problems import problem_responses
 
 require_office = require_role(Role.ADMIN, Role.STAFF)
@@ -112,7 +112,7 @@ def list_inventory_concepts(
     return InventoryConceptList.from_domain(use_case())
 
 
-@router.get("")
+@router.get("", responses=problem_responses(404))
 def list_orders(  # noqa: PLR0913, PLR0917 - one parameter per filter of the listing
     use_case: Annotated[ListOrders, Depends(get_list_orders)],
     q: SearchText = None,
@@ -120,14 +120,14 @@ def list_orders(  # noqa: PLR0913, PLR0917 - one parameter per filter of the lis
     customer_id: Annotated[UUID | None, Query(description="Only the orders of this customer")] = None,
     vehicle_id: Annotated[UUID | None, Query(description="Only the orders of this vehicle")] = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
-    offset: PageOffset = 0,
+    cursor: PageCursor = None,
 ) -> OrderPage:
     """Orders, the most recently received first.
 
     `q` is a folio (`8`, `G8` or `G-8`), part of the name of the customer or part of the plates, as the
     listing shows them: a closed order is found by the customer and the vehicle it was closed with.
     """
-    page = use_case(q=q, status=status, customer_id=customer_id, vehicle_id=vehicle_id, limit=limit, offset=offset)
+    page = use_case(q=q, status=status, customer_id=customer_id, vehicle_id=vehicle_id, limit=limit, after=cursor)
     return OrderPage.from_domain(page)
 
 

@@ -15,7 +15,7 @@ from app.modules.vehicles.infrastructure.dependencies import (
     get_update_vehicle,
 )
 from app.modules.vehicles.infrastructure.schemas import VehicleCreate, VehicleOut, VehiclePage, VehicleUpdate
-from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageLimit, PageOffset, SearchText
+from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageCursor, PageLimit, SearchText
 from app.shared.infrastructure.http.problems import problem_responses
 
 require_office = require_role(Role.ADMIN, Role.STAFF)
@@ -29,16 +29,16 @@ router = APIRouter(
 )
 
 
-@router.get("")
+@router.get("", responses=problem_responses(404))
 def list_vehicles(
     use_case: Annotated[ListVehicles, Depends(get_list_vehicles)],
     customer_id: Annotated[UUID | None, Query(description="Only the vehicles of this customer")] = None,
     q: SearchText = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
-    offset: PageOffset = 0,
+    cursor: PageCursor = None,
 ) -> VehiclePage:
     """Vehicles by brand and model. `q` looks inside "brand model", the plates and the VIN."""
-    return VehiclePage.from_domain(use_case(customer_id=customer_id, q=q, limit=limit, offset=offset))
+    return VehiclePage.from_domain(use_case(customer_id=customer_id, q=q, limit=limit, after=cursor))
 
 
 @router.post("", status_code=201, responses=problem_responses(404, 409))

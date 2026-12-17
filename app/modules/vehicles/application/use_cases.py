@@ -121,8 +121,8 @@ class ListVehicles:
     def __init__(self, vehicles: VehicleRepository) -> None:
         self._vehicles = vehicles
 
-    def __call__(self, *, customer_id: UUID | None, q: str | None, limit: int, offset: int) -> Page[Vehicle]:
-        return self._vehicles.search(customer_id, VehicleSearch.parse(q), limit, offset)
+    def __call__(self, *, customer_id: UUID | None, q: str | None, limit: int, after: UUID | None) -> Page[Vehicle]:
+        return self._vehicles.search(customer_id, VehicleSearch.parse(q), limit, after)
 
 
 class GetVehicle:

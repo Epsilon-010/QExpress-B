@@ -62,10 +62,10 @@ def test_a_search_pages_the_matches_by_name_and_counts_all_of_them(session: Sess
     second = store_customer(session, "Customer 2", rfc="XAXX010101000")
     other = store_customer(session, "Other")
 
-    everything = customers.search(None, 25, 0)
-    page = customers.search(CustomerSearch.parse("CUSTOMER"), 2, 1)
-    by_phone = customers.search(CustomerSearch.parse("(555) 000"), 25, 0)
-    by_rfc = customers.search(CustomerSearch.parse("xaxx"), 25, 0)
+    everything = customers.search(None, 25, None)
+    page = customers.search(CustomerSearch.parse("CUSTOMER"), 2, first.id)
+    by_phone = customers.search(CustomerSearch.parse("(555) 000"), 25, None)
+    by_rfc = customers.search(CustomerSearch.parse("xaxx"), 25, None)
 
     assert (everything.items, everything.total) == ([first, second, third, other], 4)
     assert (page.items, page.total) == ([second, third], 3)

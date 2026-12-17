@@ -337,11 +337,11 @@ def test_vehicles_are_listed_in_pages_by_customer_and_search_with_the_total_of_a
     ranger = world.create(second.id, brand="Ford", model="Ranger")
     listing = ListVehicles(world.vehicles)
 
-    everything = listing(customer_id=None, q=None, limit=25, offset=0)
-    of_first = listing(customer_id=first.id, q=None, limit=1, offset=1)
-    by_text = listing(customer_id=None, q="nissan", limit=1, offset=0)
-    by_plates = listing(customer_id=None, q="abc-1234", limit=25, offset=0)
-    other_customer = listing(customer_id=second.id, q="nissan", limit=25, offset=0)
+    everything = listing(customer_id=None, q=None, limit=25, after=None)
+    of_first = listing(customer_id=first.id, q=None, limit=1, after=sentra.id)
+    by_text = listing(customer_id=None, q="nissan", limit=1, after=None)
+    by_plates = listing(customer_id=None, q="abc-1234", limit=25, after=None)
+    other_customer = listing(customer_id=second.id, q="nissan", limit=25, after=None)
 
     assert GetVehicle(world.vehicles)(ranger.id) == ranger
     assert (everything.items, everything.total) == ([ranger, sentra, versa], 3)

@@ -15,6 +15,7 @@ from app.modules.users.domain.errors import EmailAlreadyInUseError, UserHasActiv
 from app.modules.users.domain.user import Role, User
 from app.modules.users.infrastructure.models import UserModel
 from app.modules.users.infrastructure.repository import SqlAlchemyUserRepository
+from app.shared.domain.pagination import Page
 from app.shared.infrastructure.security.passwords import get_password_hasher
 from app.shared.infrastructure.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.modules.support import PASSWORD, count, store_user
@@ -43,7 +44,7 @@ def test_a_stored_user_round_trips_and_is_found_by_email(session: Session, admin
     assert users.get_by_email(admin.email) == admin
     assert users.get(uuid4()) is None
     assert users.get_by_email("nobody@example.com") is None
-    assert users.list_all() == [admin]
+    assert users.search(25, None) == Page([admin], 1)
     assert admin.created_at.utcoffset() is not None
 
 

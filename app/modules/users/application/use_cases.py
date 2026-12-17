@@ -25,6 +25,7 @@ from app.modules.users.domain.user import (
 )
 from app.shared.application.unit_of_work import UnitOfWork
 from app.shared.domain.clock import Clock, utc_now
+from app.shared.domain.pagination import Page
 
 
 @dataclass(frozen=True)
@@ -90,8 +91,8 @@ class ListUsers:
     def __init__(self, users: UserRepository) -> None:
         self._users = users
 
-    def __call__(self) -> list[User]:
-        return self._users.list_all()
+    def __call__(self, *, limit: int, after: UUID | None) -> Page[User]:
+        return self._users.search(limit, after)
 
 
 class GetUser:

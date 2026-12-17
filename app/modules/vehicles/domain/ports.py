@@ -25,9 +25,12 @@ class VehicleRepository(Protocol):
         """The vehicles whose plates contain the code, written the way plates are stored."""
 
     def search(
-        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
+        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, after: UUID | None
     ) -> Page[Vehicle]:
-        """One page of the matching vehicles ordered by brand and model; `total` counts every match."""
+        """One page of the matching vehicles ordered by brand and model; `total` counts every match.
+
+        The page starts after the row with the id `after`; without it, at the first one.
+        """
 
 
 class CustomerDirectory(Protocol):

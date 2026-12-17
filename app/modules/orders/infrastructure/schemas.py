@@ -781,11 +781,16 @@ class OrderListItem(BaseModel):
 
 
 class OrderPage(BaseModel):
-    """`total` counts every match, not only the ones in `items`."""
+    """`total` counts every match, not only the ones in `items`; `next_cursor` is null on the last page."""
 
     items: list[OrderListItem]
     total: int
+    next_cursor: UUID | None
 
     @classmethod
     def from_domain(cls, page: Page[OrderSummary]) -> Self:
-        return cls(items=[OrderListItem.from_domain(summary) for summary in page.items], total=page.total)
+        return cls(
+            items=[OrderListItem.from_domain(summary) for summary in page.items],
+            total=page.total,
+            next_cursor=page.next_cursor,
+        )

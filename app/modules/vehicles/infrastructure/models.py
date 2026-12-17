@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, String, Uuid
+from sqlalchemy import ForeignKey, Index, String, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modules.vehicles.domain.vehicle import (
@@ -17,6 +17,10 @@ from app.shared.infrastructure.database import Base, CreatedAt, UUIDPrimaryKey
 
 class VehicleModel(UUIDPrimaryKey, CreatedAt, Base):
     __tablename__ = "vehicles"
+    # The order the listing is read in.
+    __table_args__ = (
+        Index("ix_vehicles_lower_brand_lower_model_id", text("lower(brand)"), text("lower(model)"), "id"),
+    )
 
     # No cascade: customers are never deleted.
     customer_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("customers.id"), index=True)

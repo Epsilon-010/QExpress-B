@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.modules.customers.domain.customer import Customer, CustomerSearch
 from app.modules.customers.infrastructure.models import CustomerModel
 from app.shared.domain.pagination import Page
+from app.shared.infrastructure.paging import read_page
 
 
 def _to_domain(model: CustomerModel) -> Customer:
@@ -86,15 +87,13 @@ class SqlAlchemyCustomerRepository:
             self._session.scalars(select(CustomerModel.id).where(CustomerModel.name.icontains(text, autoescape=True)))
         )
 
-    def search(self, criteria: CustomerSearch | None, limit: int, offset: int) -> Page[Customer]:
-        conditions = [] if criteria is None else [_matches(criteria)]
-        total = self._session.scalar(select(func.count()).select_from(CustomerModel).where(*conditions)) or 0
-        statement = (
-            select(CustomerModel)
-            .where(*conditions)
-            .order_by(func.lower(CustomerModel.name), CustomerModel.id)
-            .limit(limit)
-            .offset(offset)
+    def search(self, criteria: CustomerSearch | None, limit: int, after: UUID | None) -> Page[Customer]:
+        return read_page(
+            self._session,
+            CustomerModel,
+            _to_domain,
+            conditions=[] if criteria is None else [_matches(criteria)],
+            keys=(func.lower(CustomerModel.name), CustomerModel.id),
+            limit=limit,
+            after=after,
         )
-        rows = self._session.scalars(statement.execution_options(populate_existing=True))
-        return Page(items=[_to_domain(model) for model in rows], total=total)

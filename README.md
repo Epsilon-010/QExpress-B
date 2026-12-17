@@ -45,14 +45,25 @@ minutes block further attempts until the window passes. Logging out closes the a
 - The access log shows `/tracking/***` instead of the token of a customer link. A proxy in front has its
   own log: keep the paths `/t/` and `/api/v1/tracking/` out of it too.
 
+## Pages
+
+`/users`, `/workers`, `/customers`, `/vehicles`, `/orders` and `/audit-log` never return a whole table:
+`?limit=<1-100, default 25>&cursor=<uuid>` answers
+`{"items": [...], "total": <all matches>, "next_cursor": <uuid or null>}`.
+
+- `next_cursor` is sent back as `cursor` to read the next page; it is null on the last one. Keep the
+  same filters while following it.
+- The cursor is the id of the last row of the page, so rows stored meanwhile neither repeat nor hide
+  others, and the rows of the pages before are not read again. A cursor that is not a row is a 404.
+- `/inventory-concepts` is the fixed catalog of the paper order and comes whole.
+
 ## Catalogs
 
 `/api/v1/workers`, `/api/v1/customers` and `/api/v1/vehicles` are open to admin and staff. Each has
 list, create, read and update routes and no delete: a worker is deactivated with `is_active`.
 
-- Customers and vehicles are listed in pages: `?q=<text>&limit=<1-100, default 25>&offset=<n>` answers
-  `{"items": [...], "total": <all matches>}`. Vehicles also take `?customer_id=<uuid>`; workers take
-  `?active=<true|false>` and are not paged.
+- Every listing of the API is read in pages (see [Pages](#pages)). Customers and vehicles take
+  `?q=<text>`; vehicles also take `?customer_id=<uuid>` and workers `?active=<true|false>`.
 - In an update a missing or `null` field is left as it is; an empty string clears an optional field.
 - Plates are stored uppercase without spaces or dashes, the VIN and the RFC uppercase. A VIN can belong
   to one vehicle only (409 otherwise); customers may share name and phone.
@@ -64,7 +75,7 @@ list, create, read and update routes and no delete: a worker is deactivated with
 ## Audit log
 
 `GET /api/v1/audit-log` is for admins only and is the only route of the trail: nothing edits or
-deletes an entry. It answers pages (`limit`, `offset`) with the newest entry first and takes the
+deletes an entry. It answers pages with the newest entry first and takes the
 filters `user_id`, `action`, `entity_type` and `order_id`. Entries store ids; `names` in the answer
 has the current name of every user, customer, vehicle, worker and inventory concept they mention.
 

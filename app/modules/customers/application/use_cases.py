@@ -91,8 +91,8 @@ class ListCustomers:
     def __init__(self, customers: CustomerRepository) -> None:
         self._customers = customers
 
-    def __call__(self, *, q: str | None, limit: int, offset: int) -> Page[Customer]:
-        return self._customers.search(CustomerSearch.parse(q), limit, offset)
+    def __call__(self, *, q: str | None, limit: int, after: UUID | None) -> Page[Customer]:
+        return self._customers.search(CustomerSearch.parse(q), limit, after)
 
 
 class GetCustomer:

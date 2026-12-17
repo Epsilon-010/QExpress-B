@@ -194,7 +194,7 @@ class World:
             "customer_id": None,
             "vehicle_id": None,
             "limit": 25,
-            "offset": 0,
+            "after": None,
         } | filters
         page = ListOrders(self.orders, CustomerLookup(self.customers), VehicleLookup(self.vehicles))(**values)  # type: ignore[arg-type]
         return [summary.order.folio_number for summary in page.items], page.total
@@ -633,13 +633,12 @@ def test_orders_are_listed_newest_first_in_pages_with_their_customer_and_vehicle
     world.with_status(middle, OrderStatus.FINISHED)
     listing = ListOrders(world.orders, CustomerLookup(world.customers), VehicleLookup(world.vehicles))
 
-    page = listing(q=None, status=None, customer_id=None, vehicle_id=None, limit=2, offset=1)
+    page = listing(q=None, status=None, customer_id=None, vehicle_id=None, limit=1, after=newest.id)
 
     assert [(s.order.id, s.customer, s.vehicle) for s in page.items] == [
         (middle.id, CustomerRecord.of(second_customer), VehicleRecord.of(truck)),
-        (oldest.id, CustomerRecord.of(world.customer), VehicleRecord.of(world.vehicle)),
     ]
-    assert page.total == 3
+    assert (page.total, page.next_cursor) == (3, middle.id)
     assert world.list() == ([newest.folio_number, middle.folio_number, oldest.folio_number], 3)
     assert world.list(q="  ") == ([2, 3, 1], 3)
     assert world.list(status=OrderStatus.FINISHED) == ([3], 1)
