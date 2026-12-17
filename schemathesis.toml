@@ -1,0 +1,6 @@
+# The inventory of a reception names concepts of the catalog, which the schema cannot list: a schema-valid
+# request may name one that does not exist, and the answer is the 422 of `PUT /orders/{order_id}/inventory`.
+[[operations]]
+include-path = "/api/v1/receptions"
+include-method = "POST"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "401", "403", "404", "409", "422", "429"]

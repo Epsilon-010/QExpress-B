@@ -30,6 +30,7 @@ from tests.integration.modules.support import (
 )
 
 RECEPTION = "/api/v1/receptions"
+CONCEPTS = "/api/v1/inventory-concepts"
 NEW_CUSTOMER = {"name": " Guest 1 ", "phone": "555 000 1122", "postal_code": "64000"}
 NEW_VEHICLE = {"brand": "Nissan", "model": "Versa", "plates": "abc-12 34", "vin": "1hgcm82633a004352"}
 REUSED = problem(409, "Conflict", "That reception was already stored with other data")
@@ -231,3 +232,47 @@ def test_an_invalid_reception_is_a_422_and_stores_nothing(
 def test_a_reception_needs_a_session(client: TestClient, session: Session) -> None:
     assert client.post(RECEPTION, json=_body()).status_code == 401
     assert _stored(session) == (0, 0, 0, 0, 0)
+
+
+def test_a_reception_stores_its_inventory_with_the_order(
+    staff_client: TestClient, staff: User, session: Session
+) -> None:
+    concepts = {concept["name"]: concept["id"] for concept in staff_client.get(CONCEPTS).json()["items"]}
+    inventory = [
+        {"concept_id": concepts["Batería (MCA)"], "present": True, "note": "LTH"},
+        {"concept_id": concepts["Antena"], "present": False},
+        {"concept_id": concepts["Otras"], "note": "Silla de bebé"},
+    ]
+
+    response = staff_client.post(RECEPTION, json=_body(inventory=inventory))
+
+    order = response.json()
+    assert response.status_code == 201, order
+    read = staff_client.get(f"/api/v1/orders/{order['id']}").json()
+    assert {(item["concept_id"], item["present"], item["note"]) for item in read["inventory"]} == {
+        (concepts["Batería (MCA)"], True, "LTH"),
+        (concepts["Antena"], False, None),
+        (concepts["Otras"], None, "Silla de bebé"),
+    }
+    assert (staff.id, "create", "order_inventory", UUID(order["id"]), UUID(order["id"])) in {
+        audit_summary(entry) for entry in audit_rows(session)
+    }
+
+
+def test_a_reception_with_a_wrong_inventory_stores_nothing(staff_client: TestClient, session: Session) -> None:
+    antenna = next(
+        concept["id"] for concept in staff_client.get(CONCEPTS).json()["items"] if concept["name"] == "Antena"
+    )
+    before = _stored(session)
+
+    codes = [
+        staff_client.post(RECEPTION, json=_body(inventory=items)).status_code
+        for items in (
+            [{"concept_id": str(uuid4()), "present": True}],
+            [{"concept_id": antenna, "present": True}, {"concept_id": antenna, "present": False}],
+            [{"concept_id": antenna}],
+        )
+    ]
+
+    assert codes == [422, 422, 422]
+    assert _stored(session) == before

@@ -1599,7 +1599,7 @@
       },
       "OrderReceive": {
         "additionalProperties": false,
-        "description": "The reception of a vehicle with whatever is not registered yet, stored together or not at all.\n\n`customer` and `vehicle` are the id of a registered one or the data of a new one; the rules of the\norder are the ones of `OrderCreate`.\n\n`request_id` is an id the caller makes up for this reception. Sending the same request again\nanswers like the first time and stores nothing else; the same id with other data, once stored, is a 409.",
+        "description": "The reception of a vehicle with whatever is not registered yet, stored together or not at all.\n\n`customer` and `vehicle` are the id of a registered one or the data of a new one; the rules of the\norder are the ones of `OrderCreate`. `inventory` is optional and takes the items of\n`PUT /orders/{order_id}/inventory`, with its rules (422 when one is wrong, and nothing is stored).\n\n`request_id` is an id the caller makes up for this reception. Sending the same request again\nanswers like the first time and stores nothing else; the same id with other data, once stored, is a 409.",
         "properties": {
           "color_tag": {
             "anyOf": [
@@ -1643,6 +1643,14 @@
               }
             ],
             "title": "Fuel Level"
+          },
+          "inventory": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryItemIn"
+            },
+            "maxItems": 500,
+            "title": "Inventory",
+            "type": "array"
           },
           "notes": {
             "anyOf": [
