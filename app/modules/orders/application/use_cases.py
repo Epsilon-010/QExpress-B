@@ -384,16 +384,16 @@ class ListOrders:
         customer_id: UUID | None,
         vehicle_id: UUID | None,
         limit: int,
-        offset: int,
+        after: UUID | None,
     ) -> Page[OrderSummary]:
         """`q` is a folio, part of the customer's name or part of the plates, as the listing shows them."""
         query = OrderQuery(
             status=status, customer_id=customer_id, vehicle_id=vehicle_id, match=self._match(OrderSearch.parse(q))
         )
-        page = self._orders.search(query, limit, offset)
+        page = self._orders.search(query, limit, after)
         parties = self._parties.of_many(page.items)
         items = [OrderSummary(order, parties[order.id].customer, parties[order.id].vehicle) for order in page.items]
-        return Page(items=items, total=page.total)
+        return Page(items=items, total=page.total, next_cursor=page.next_cursor)
 
 
 class GetOrder:

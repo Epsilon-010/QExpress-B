@@ -128,11 +128,16 @@ class VehicleOut(BaseModel):
 
 
 class VehiclePage(BaseModel):
-    """`total` counts every match, not only the ones in `items`."""
+    """`total` counts every match, not only the ones in `items`; `next_cursor` is null on the last page."""
 
     items: list[VehicleOut]
     total: int
+    next_cursor: UUID | None
 
     @classmethod
     def from_domain(cls, page: Page[Vehicle]) -> Self:
-        return cls(items=[VehicleOut.from_domain(vehicle) for vehicle in page.items], total=page.total)
+        return cls(
+            items=[VehicleOut.from_domain(vehicle) for vehicle in page.items],
+            total=page.total,
+            next_cursor=page.next_cursor,
+        )

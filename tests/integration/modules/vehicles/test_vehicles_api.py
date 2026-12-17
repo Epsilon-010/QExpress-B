@@ -76,7 +76,7 @@ def test_staff_can_use_every_vehicles_route(
     updated = staff_client.patch(f"{VEHICLES}/{vehicle_id}", json={"color": "red"})
 
     assert (created.status_code, listed.status_code, read.status_code, updated.status_code) == (201, 200, 200, 200)
-    assert listed.json() == {"items": [created.json()], "total": 1}
+    assert listed.json() == {"items": [created.json()], "total": 1, "next_cursor": None}
     assert read.json() == created.json()
     assert updated.json() == created.json() | {"color": "red"}
     assert [audit_summary(entry) for entry in audit_rows(session)] == [
@@ -238,16 +238,17 @@ def test_vehicles_are_listed_in_pages_by_customer_and_the_total_counts_every_mat
     ranger = store_vehicle(session, second_customer.id, brand="Ford", model="Ranger")
 
     everything = admin_client.get(VEHICLES)
-    of_first = admin_client.get(VEHICLES, params={"customer_id": str(customer.id), "limit": 1, "offset": 1})
+    after_sentra = {"customer_id": str(customer.id), "limit": 1, "cursor": str(sentra.id)}
+    of_first = admin_client.get(VEHICLES, params=after_sentra)
     of_nobody = admin_client.get(VEHICLES, params={"customer_id": str(uuid4())})
 
     assert everything.status_code == 200
-    assert set(everything.json()) == {"items", "total"}
+    assert set(everything.json()) == {"items", "total", "next_cursor"}
     assert (_ids(everything.json()), everything.json()["total"]) == ([str(ranger.id), str(sentra.id), str(versa.id)], 3)
     assert all(set(vehicle) == VEHICLE_FIELDS for vehicle in everything.json()["items"])
     assert everything.json()["items"][0]["customer_id"] == str(second_customer.id)
     assert (_ids(of_first.json()), of_first.json()["total"]) == ([str(versa.id)], 2)
-    assert of_nobody.json() == {"items": [], "total": 0}
+    assert of_nobody.json() == {"items": [], "total": 0, "next_cursor": None}
     assert admin_client.get(f"{VEHICLES}/{ranger.id}").json() == everything.json()["items"][0]
 
 
@@ -281,7 +282,7 @@ def test_a_search_matches_plates_or_vin_normalized_and_brand_or_model_as_text(
     [
         ({"limit": 0}, "limit"),
         ({"limit": 101}, "limit"),
-        ({"offset": -1}, "offset"),
+        ({"cursor": "1"}, "cursor"),
         ({"customer_id": "not-a-uuid"}, "customer_id"),
         ({"q": "x" * 101}, "q"),
         ({"q": "bad\x00text"}, "q"),
@@ -443,7 +444,7 @@ def test_a_vehicle_cannot_be_deleted(admin_client: TestClient, customer: Custome
 def test_every_vehicles_route_documents_its_error_answers(app: FastAPI) -> None:
     document = app.openapi()
     expected = {
-        ("get", VEHICLES): {"200", "401", "403"},
+        ("get", VEHICLES): {"200", "401", "403", "404"},
         ("post", VEHICLES): {"201", "401", "403", "404", "409"},
         ("get", f"{VEHICLES}/{{vehicle_id}}"): {"200", "401", "403", "404"},
         ("patch", f"{VEHICLES}/{{vehicle_id}}"): {"200", "401", "403", "404", "409"},
@@ -456,4 +457,4 @@ def test_every_vehicles_route_documents_its_error_answers(app: FastAPI) -> None:
     assert document["components"]["schemas"]["VehicleCreate"]["additionalProperties"] is False
     assert document["components"]["schemas"]["VehicleUpdate"]["additionalProperties"] is False
     assert set(document["components"]["schemas"]["VehicleOut"]["properties"]) == VEHICLE_FIELDS
-    assert set(document["components"]["schemas"]["VehiclePage"]["properties"]) == {"items", "total"}
+    assert set(document["components"]["schemas"]["VehiclePage"]["properties"]) == {"items", "total", "next_cursor"}

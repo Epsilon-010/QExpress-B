@@ -1,12 +1,13 @@
 from datetime import UTC
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import ColumnElement, exists, select
 from sqlalchemy.orm import Session
 
 from app.modules.audit.domain.audit import AuditAction, AuditEntry, AuditQuery
 from app.modules.audit.infrastructure.models import AuditLogModel
 from app.shared.domain.pagination import Page
+from app.shared.infrastructure.paging import read_page
 
 
 def _to_domain(model: AuditLogModel) -> AuditEntry:
@@ -59,15 +60,15 @@ class SqlAlchemyAuditLog:
     def has_activity(self, user_id: UUID) -> bool:
         return bool(self._session.scalar(select(exists().where(AuditLogModel.user_id == user_id))))
 
-    def search(self, query: AuditQuery, limit: int, offset: int) -> Page[AuditEntry]:
-        conditions = _conditions(query)
-        total = self._session.scalar(select(func.count()).select_from(AuditLogModel).where(*conditions)) or 0
-        statement = (
-            select(AuditLogModel)
-            .where(*conditions)
+    def search(self, query: AuditQuery, limit: int, after: UUID | None) -> Page[AuditEntry]:
+        return read_page(
+            self._session,
+            AuditLogModel,
+            _to_domain,
+            conditions=_conditions(query),
             # The id settles entries of the same instant, so none repeats or is lost between pages.
-            .order_by(AuditLogModel.created_at.desc(), AuditLogModel.id.desc())
-            .limit(limit)
-            .offset(offset)
+            keys=(AuditLogModel.created_at, AuditLogModel.id),
+            newest_first=True,
+            limit=limit,
+            after=after,
         )
-        return Page(items=[_to_domain(model) for model in self._session.scalars(statement)], total=total)

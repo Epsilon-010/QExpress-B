@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Double,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -83,6 +84,8 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
         CheckConstraint(f"odometer_km BETWEEN 0 AND {MAX_ODOMETER_KM}", name="odometer_km"),
         CheckConstraint("promised_at >= received_at", name="promised_at"),
         CheckConstraint("(request_id IS NULL) = (request_fingerprint IS NULL)", name="request"),
+        # The order the listing is read in.
+        Index("ix_service_orders_received_at_folio_number", "received_at", "folio_number"),
     )
 
     # Shown to people only; rows are referenced by `id`. This unique constraint is what guarantees
@@ -92,7 +95,7 @@ class ServiceOrderModel(UUIDPrimaryKey, CreatedAt, Base):
     vehicle_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("vehicles.id"), index=True)
     advisor_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), index=True)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     promised_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     odometer_km: Mapped[int | None] = mapped_column(Integer)

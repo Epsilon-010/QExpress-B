@@ -10,6 +10,7 @@ from app.modules.vehicles.domain.errors import VinAlreadyRegisteredError
 from app.modules.vehicles.domain.vehicle import Vehicle, VehicleSearch
 from app.modules.vehicles.infrastructure.models import VehicleModel
 from app.shared.domain.pagination import Page
+from app.shared.infrastructure.paging import read_page
 
 _VIN_CONSTRAINT = "uq_vehicles_vin"
 
@@ -111,20 +112,19 @@ class SqlAlchemyVehicleRepository:
         )
 
     def search(
-        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
+        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, after: UUID | None
     ) -> Page[Vehicle]:
         conditions: list[ColumnElement[bool]] = []
         if customer_id is not None:
             conditions.append(VehicleModel.customer_id == customer_id)
         if criteria is not None:
             conditions.append(_matches(criteria))
-        total = self._session.scalar(select(func.count()).select_from(VehicleModel).where(*conditions)) or 0
-        statement = (
-            select(VehicleModel)
-            .where(*conditions)
-            .order_by(func.lower(VehicleModel.brand), func.lower(VehicleModel.model), VehicleModel.id)
-            .limit(limit)
-            .offset(offset)
+        return read_page(
+            self._session,
+            VehicleModel,
+            _to_domain,
+            conditions=conditions,
+            keys=(func.lower(VehicleModel.brand), func.lower(VehicleModel.model), VehicleModel.id),
+            limit=limit,
+            after=after,
         )
-        rows = self._session.scalars(statement.execution_options(populate_existing=True))
-        return Page(items=[_to_domain(model) for model in rows], total=total)

@@ -232,14 +232,14 @@ def test_customers_are_listed_by_name_in_pages_with_the_total_of_all_matches() -
     world.create(name="Other")
     listing = ListCustomers(world.customers)
 
-    everything = listing(q=None, limit=25, offset=0)
-    page = listing(q="customer", limit=2, offset=1)
-    by_phone = listing(q="0001111", limit=25, offset=0)
-    nothing = listing(q="nobody", limit=25, offset=0)
+    everything = listing(q=None, limit=25, after=None)
+    page = listing(q="customer", limit=2, after=first.id)
+    by_phone = listing(q="0001111", limit=25, after=None)
+    nothing = listing(q="nobody", limit=25, after=None)
 
     assert (everything.total, len(everything.items)) == (4, 4)
     assert (page.items, page.total) == ([second, third], 3)
-    assert listing(q="  ", limit=1, offset=0).items == [first]
+    assert listing(q="  ", limit=1, after=None).items == [first]
     assert (by_phone.items, by_phone.total) == ([second], 1)
     assert (nothing.items, nothing.total) == ([], 0)
 

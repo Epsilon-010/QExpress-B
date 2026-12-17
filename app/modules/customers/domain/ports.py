@@ -23,5 +23,8 @@ class CustomerRepository(Protocol):
     def ids_named(self, text: str) -> list[UUID]:
         """The customers whose name contains the text, ignoring case."""
 
-    def search(self, criteria: CustomerSearch | None, limit: int, offset: int) -> Page[Customer]:
-        """One page of the matching customers ordered by name; `total` counts every match."""
+    def search(self, criteria: CustomerSearch | None, limit: int, after: UUID | None) -> Page[Customer]:
+        """One page of the matching customers ordered by name; `total` counts every match.
+
+        The page starts after the row with the id `after`; without it, at the first one.
+        """

@@ -230,8 +230,8 @@ def test_orders_are_searched_newest_first_in_pages(world: World, session: Sessio
     newest = world.stored(3)
     same_moment = world.stored(4)
 
-    def found(query: OrderQuery, limit: int = 25, offset: int = 0) -> tuple[list[ServiceOrder], int]:
-        page = world.orders.search(query, limit, offset)
+    def found(query: OrderQuery, limit: int = 25, after: UUID | None = None) -> tuple[list[ServiceOrder], int]:
+        page = world.orders.search(query, limit, after)
         return page.items, page.total
 
     def matching(
@@ -240,7 +240,7 @@ def test_orders_are_searched_newest_first_in_pages(world: World, session: Sessio
         return OrderQuery(match=OrderMatch(folio, frozenset(customers or ()), frozenset(vehicles or ())))
 
     assert found(OrderQuery()) == ([same_moment, newest, middle, oldest], 4)
-    assert found(OrderQuery(), limit=2, offset=1) == ([newest, middle], 4)
+    assert found(OrderQuery(), limit=2, after=same_moment.id) == ([newest, middle], 4)
     assert found(OrderQuery(status=OrderStatus.FINISHED)) == ([middle], 1)
     assert found(OrderQuery(customer_id=world.customer.id)) == ([same_moment, newest, oldest], 3)
     assert found(OrderQuery(vehicle_id=truck.id)) == ([middle], 1)

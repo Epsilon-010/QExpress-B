@@ -15,7 +15,7 @@ from app.modules.customers.infrastructure.dependencies import (
 )
 from app.modules.customers.infrastructure.schemas import CustomerCreate, CustomerOut, CustomerPage, CustomerUpdate
 from app.modules.users.domain.user import Role, User
-from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageLimit, PageOffset, SearchText
+from app.shared.infrastructure.http.fields import DEFAULT_PAGE_SIZE, PageCursor, PageLimit, SearchText
 from app.shared.infrastructure.http.problems import problem_responses
 
 require_office = require_role(Role.ADMIN, Role.STAFF)
@@ -29,15 +29,15 @@ router = APIRouter(
 )
 
 
-@router.get("")
+@router.get("", responses=problem_responses(404))
 def list_customers(
     use_case: Annotated[ListCustomers, Depends(get_list_customers)],
     q: SearchText = None,
     limit: PageLimit = DEFAULT_PAGE_SIZE,
-    offset: PageOffset = 0,
+    cursor: PageCursor = None,
 ) -> CustomerPage:
     """Customers by name. `q` looks inside the name and the RFC, or inside the phone when it is written like one."""
-    return CustomerPage.from_domain(use_case(q=q, limit=limit, offset=offset))
+    return CustomerPage.from_domain(use_case(q=q, limit=limit, after=cursor))
 
 
 @router.post("", status_code=201)

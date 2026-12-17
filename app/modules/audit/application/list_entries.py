@@ -22,6 +22,7 @@ class AuditReport:
 
     lines: list[AuditLine]
     total: int
+    next_cursor: UUID | None
     names: dict[UUID, str]
 
 
@@ -40,8 +41,8 @@ class ListAuditEntries:
             names.update(self._directory.names(kind, ids))
         return names
 
-    def __call__(self, query: AuditQuery, *, limit: int, offset: int) -> AuditReport:
-        page = self._log.search(query, limit, offset)
+    def __call__(self, query: AuditQuery, *, limit: int, after: UUID | None) -> AuditReport:
+        page = self._log.search(query, limit, after)
         names = self._names(page.items)
         folios = self._directory.folio_numbers({entry.order_id for entry in page.items if entry.order_id is not None})
         lines = [
@@ -49,4 +50,4 @@ class ListAuditEntries:
             AuditLine(entry, names[entry.user_id], None if entry.order_id is None else folios[entry.order_id])
             for entry in page.items
         ]
-        return AuditReport(lines=lines, total=page.total, names=names)
+        return AuditReport(lines=lines, total=page.total, next_cursor=page.next_cursor, names=names)

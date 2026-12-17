@@ -18,6 +18,7 @@ from app.modules.users.domain.user import (
     normalize_email,
     normalize_name,
 )
+from app.shared.domain.pagination import Page
 
 # The patterns describe to API clients what the domain rules accept; the rules themselves decide.
 _NAME_PATTERN = r"^[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*$"
@@ -80,4 +81,20 @@ class UserOut(BaseModel):
             role=user.role,
             is_active=user.is_active,
             created_at=user.created_at,
+        )
+
+
+class UserPage(BaseModel):
+    """`total` counts every user, not only the ones in `items`; `next_cursor` is null on the last page."""
+
+    items: list[UserOut]
+    total: int
+    next_cursor: UUID | None
+
+    @classmethod
+    def from_domain(cls, page: Page[User]) -> Self:
+        return cls(
+            items=[UserOut.from_domain(user) for user in page.items],
+            total=page.total,
+            next_cursor=page.next_cursor,
         )

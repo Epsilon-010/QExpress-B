@@ -868,14 +868,18 @@ def test_orders_are_listed_newest_first_and_filtered(
     _set_status(session, middle["id"], "finished")
 
     everything = admin_client.get(ORDERS)
-    page = admin_client.get(ORDERS, params={"limit": 1, "offset": 1})
+    page = admin_client.get(ORDERS, params={"limit": 1, "cursor": newest["id"]})
 
     assert everything.status_code == 200
     assert (_folios(everything.json()), everything.json()["total"]) == ([3, 2, 1], 3)
     assert all(set(item) == LIST_FIELDS for item in everything.json()["items"])
     assert everything.json()["items"][0] == {key: newest[key] for key in LIST_FIELDS}
     assert everything.json()["items"][2] == {key: oldest[key] for key in LIST_FIELDS}
-    assert page.json() == {"items": [{key: middle[key] for key in LIST_FIELDS} | {"status": "finished"}], "total": 3}
+    assert page.json() == {
+        "items": [{key: middle[key] for key in LIST_FIELDS} | {"status": "finished"}],
+        "total": 3,
+        "next_cursor": middle["id"],
+    }
     assert page.json()["items"][0]["customer"] == NO_CUSTOMER_DATA | {
         "id": str(other.id),
         "name": "Customer 2",
@@ -915,7 +919,7 @@ def test_orders_are_listed_newest_first_and_filtered(
         {"vehicle_id": "x"},
         {"limit": 0},
         {"limit": 101},
-        {"offset": -1},
+        {"cursor": "1"},
         {"q": "x" * 101},
     ],
 )

@@ -41,6 +41,7 @@ from app.modules.orders.infrastructure.models import (
     ServiceOrderModel,
 )
 from app.shared.domain.pagination import Page
+from app.shared.infrastructure.paging import read_page
 
 _FOLIO_CONSTRAINT = "uq_service_orders_folio_number"
 _FOLIO_LOCK = "service_orders:folio"
@@ -333,18 +334,17 @@ class SqlAlchemyOrderRepository:
         is_open = ServiceOrderModel.status.not_in([status.value for status in CLOSED_STATUSES])
         return bool(self._session.scalar(select(exists().where(ServiceOrderModel.vehicle_id == vehicle_id, is_open))))
 
-    def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
-        conditions = _conditions(query)
-        total = self._session.scalar(select(func.count()).select_from(ServiceOrderModel).where(*conditions)) or 0
-        statement = (
-            select(ServiceOrderModel)
-            .where(*conditions)
-            .order_by(ServiceOrderModel.received_at.desc(), ServiceOrderModel.folio_number.desc())
-            .limit(limit)
-            .offset(offset)
+    def search(self, query: OrderQuery, limit: int, after: UUID | None) -> Page[ServiceOrder]:
+        return read_page(
+            self._session,
+            ServiceOrderModel,
+            _to_order,
+            conditions=_conditions(query),
+            keys=(ServiceOrderModel.received_at, ServiceOrderModel.folio_number),
+            newest_first=True,
+            limit=limit,
+            after=after,
         )
-        rows = self._session.scalars(statement.execution_options(populate_existing=True))
-        return Page(items=[_to_order(model) for model in rows], total=total)
 
     def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
         statement = select(ServiceOrderModel.id, ServiceOrderModel.folio_number)

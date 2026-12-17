@@ -23,6 +23,7 @@ from app.modules.users.domain.errors import (
     WeakPasswordError,
 )
 from app.modules.users.domain.user import Role, User
+from app.shared.domain.pagination import Page
 from tests.unit.modules.fakes import (
     FakeHasher,
     FakeUnitOfWork,
@@ -128,7 +129,7 @@ def test_listing_and_getting_users() -> None:
     admin = world.seed_admin()
     staff = world.create(admin.id)
 
-    assert ListUsers(world.users)() == [admin, staff]
+    assert ListUsers(world.users)(limit=25, after=None) == Page([admin, staff], 2)
     assert GetUser(world.users)(staff.id) == staff
     with pytest.raises(UserNotFoundError, match="User not found"):
         GetUser(world.users)(uuid4())

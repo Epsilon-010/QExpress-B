@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.users.domain.user import User
+from app.shared.domain.pagination import Page
 
 
 class UserRepository(Protocol):
@@ -29,7 +30,8 @@ class UserRepository(Protocol):
     def get_many(self, user_ids: Collection[UUID]) -> list[User]:
         """The users that exist among those ids, active or not, in no particular order."""
 
-    def list_all(self) -> list[User]: ...
+    def search(self, limit: int, after: UUID | None) -> Page[User]:
+        """One page of the users, the first registered first, after the one with the id `after`."""
 
     def delete(self, user_id: UUID) -> None:
         """Remove the user. Raises `UserHasActivityError` when its activity still references it."""

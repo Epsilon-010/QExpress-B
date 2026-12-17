@@ -57,8 +57,11 @@ class OrderRepository(Protocol):
     def has_open_order(self, vehicle_id: UUID) -> bool:
         """Whether the vehicle has an order that is neither delivered nor cancelled."""
 
-    def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
-        """One page of the matching orders, the most recently received first; `total` counts every match."""
+    def search(self, query: OrderQuery, limit: int, after: UUID | None) -> Page[ServiceOrder]:
+        """One page of the matching orders, the most recently received first; `total` counts every match.
+
+        The page starts after the row with the id `after`; without it, at the first one.
+        """
 
     def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
         """The folio of the orders that exist among those ids."""

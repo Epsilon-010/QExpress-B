@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
-from typing import Self
+from typing import Protocol, Self
 from uuid import UUID
 
 from app.modules.audit.application.audit_trail import AuditTrail
@@ -25,6 +25,19 @@ from app.modules.vehicles.domain.errors import VinAlreadyRegisteredError
 from app.modules.vehicles.domain.vehicle import Vehicle, VehicleSearch
 from app.modules.workers.domain.worker import Worker
 from app.shared.domain.pagination import Page
+
+
+class _Row(Protocol):
+    @property
+    def id(self) -> UUID: ...
+
+
+def page_of[T: _Row](found: list[T], limit: int, after: UUID | None) -> Page[T]:
+    """The page that follows the row `after`, which every in-memory listing answers with."""
+    ids = [row.id for row in found]
+    start = 0 if after is None else ids.index(after) + 1
+    items = found[start : start + limit]
+    return Page(items, len(found), items[-1].id if start + limit < len(found) else None)
 
 
 class FixedClock:
@@ -80,8 +93,8 @@ class InMemoryUsers:
     def get_many(self, user_ids: Collection[UUID]) -> list[User]:
         return [user for user in self.rows.values() if user.id in user_ids]
 
-    def list_all(self) -> list[User]:
-        return list(self.rows.values())
+    def search(self, limit: int, after: UUID | None) -> Page[User]:
+        return page_of(list(self.rows.values()), limit, after)
 
     def delete(self, user_id: UUID) -> None:
         del self.rows[user_id]
@@ -123,14 +136,14 @@ class InMemoryAuditLog:
     def has_activity(self, user_id: UUID) -> bool:
         return any(entry.user_id == user_id for entry in self.entries)
 
-    def search(self, query: AuditQuery, limit: int, offset: int) -> Page[AuditEntry]:
+    def search(self, query: AuditQuery, limit: int, after: UUID | None) -> Page[AuditEntry]:
         wanted = {name: value for name, value in vars(query).items() if value is not None}
         found = [
             entry
             for entry in reversed(self.entries)
             if all(getattr(entry, name) == value for name, value in wanted.items())
         ]
-        return Page(items=found[offset : offset + limit], total=len(found))
+        return page_of(found, limit, after)
 
 
 def audit_trail(log: InMemoryAuditLog, clock: FixedClock | None = None) -> AuditTrail:
@@ -214,9 +227,10 @@ class InMemoryWorkers:
     def get_many(self, worker_ids: Collection[UUID]) -> list[Worker]:
         return [self.rows[worker_id] for worker_id in set(worker_ids) if worker_id in self.rows]
 
-    def list_all(self, active: bool | None = None) -> list[Worker]:
+    def search(self, active: bool | None, limit: int, after: UUID | None) -> Page[Worker]:
         workers = [worker for worker in self.rows.values() if active is None or worker.is_active is active]
-        return sorted(workers, key=lambda worker: worker.name.lower())
+        workers.sort(key=lambda worker: worker.name.lower())
+        return page_of(workers, limit, after)
 
 
 class InMemoryCustomers:
@@ -237,10 +251,10 @@ class InMemoryCustomers:
         self.locked.append(customer_id)
         return self.rows.get(customer_id)
 
-    def search(self, criteria: CustomerSearch | None, limit: int, offset: int) -> Page[Customer]:
+    def search(self, criteria: CustomerSearch | None, limit: int, after: UUID | None) -> Page[Customer]:
         found = [customer for customer in self.rows.values() if criteria is None or criteria.matches(customer)]
         found.sort(key=lambda customer: customer.name.lower())
-        return Page(items=found[offset : offset + limit], total=len(found))
+        return page_of(found, limit, after)
 
     def get_many(self, customer_ids: Collection[UUID]) -> list[Customer]:
         return [customer for customer in self.rows.values() if customer.id in customer_ids]
@@ -287,7 +301,7 @@ class InMemoryVehicles:
         return [vehicle.id for vehicle in self.rows.values() if code in (vehicle.plates or "")]
 
     def search(
-        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, offset: int
+        self, customer_id: UUID | None, criteria: VehicleSearch | None, limit: int, after: UUID | None
     ) -> Page[Vehicle]:
         found = [
             vehicle
@@ -296,7 +310,7 @@ class InMemoryVehicles:
             and (criteria is None or criteria.matches(vehicle))
         ]
         found.sort(key=lambda vehicle: (vehicle.brand.lower(), vehicle.model.lower()))
-        return Page(items=found[offset : offset + limit], total=len(found))
+        return page_of(found, limit, after)
 
 
 class InMemoryOrders:
@@ -352,10 +366,10 @@ class InMemoryOrders:
             order.vehicle_id == vehicle_id and order.status not in CLOSED_STATUSES for order in self.rows.values()
         )
 
-    def search(self, query: OrderQuery, limit: int, offset: int) -> Page[ServiceOrder]:
+    def search(self, query: OrderQuery, limit: int, after: UUID | None) -> Page[ServiceOrder]:
         found = [order for order in self.rows.values() if query.accepts(order)]
         found.sort(key=lambda order: (order.received_at, order.folio_number), reverse=True)
-        return Page(items=found[offset : offset + limit], total=len(found))
+        return page_of(found, limit, after)
 
     def folio_numbers(self, order_ids: Collection[UUID]) -> Mapping[UUID, int]:
         return {order.id: order.folio_number for order in self.rows.values() if order.id in order_ids}

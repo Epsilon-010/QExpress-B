@@ -48,7 +48,7 @@ def test_staff_can_use_every_workers_route(staff_client: TestClient, staff: User
     updated = staff_client.patch(f"{WORKERS}/{worker_id}", json={"is_active": False})
 
     assert (created.status_code, listed.status_code, read.status_code, updated.status_code) == (201, 200, 200, 200)
-    assert listed.json() == [created.json()] == [read.json()]
+    assert listed.json()["items"] == [created.json()] == [read.json()]
     assert updated.json() == created.json() | {"is_active": False}
     assert [audit_summary(entry) for entry in audit_rows(session)] == [
         (staff.id, "create", "worker", UUID(worker_id), None),
@@ -142,11 +142,11 @@ def test_workers_are_listed_by_name_and_can_be_filtered_by_the_active_flag(
     inactive = admin_client.get(WORKERS, params={"active": "false"})
 
     assert everyone.status_code == 200
-    assert [worker["id"] for worker in everyone.json()] == [str(first.id), str(second.id), str(third.id)]
-    assert all(set(worker) == WORKER_FIELDS for worker in everyone.json())
-    assert [worker["id"] for worker in active.json()] == [str(first.id), str(third.id)]
-    assert [worker["id"] for worker in inactive.json()] == [str(second.id)]
-    assert admin_client.get(f"{WORKERS}/{third.id}").json() == everyone.json()[2]
+    assert [worker["id"] for worker in everyone.json()["items"]] == [str(first.id), str(second.id), str(third.id)]
+    assert all(set(worker) == WORKER_FIELDS for worker in everyone.json()["items"])
+    assert [worker["id"] for worker in active.json()["items"]] == [str(first.id), str(third.id)]
+    assert [worker["id"] for worker in inactive.json()["items"]] == [str(second.id)]
+    assert admin_client.get(f"{WORKERS}/{third.id}").json() == everyone.json()["items"][2]
     assert admin_client.get(WORKERS, params={"active": "maybe"}).status_code == 422
 
 
@@ -244,7 +244,7 @@ def test_a_worker_cannot_be_deleted(admin_client: TestClient, session: Session) 
 def test_every_workers_route_documents_its_error_answers(app: FastAPI) -> None:
     document = app.openapi()
     expected = {
-        ("get", WORKERS): {"200", "401", "403"},
+        ("get", WORKERS): {"200", "401", "403", "404"},
         ("post", WORKERS): {"201", "401", "403"},
         ("get", f"{WORKERS}/{{worker_id}}"): {"200", "401", "403", "404"},
         ("patch", f"{WORKERS}/{{worker_id}}"): {"200", "401", "403", "404"},

@@ -157,10 +157,10 @@ def test_an_admin_lists_and_reads_users_without_secrets(admin_client: TestClient
     one = admin_client.get(f"{USERS}/{staff.id}")
 
     assert listing.status_code == 200
-    assert [user["email"] for user in listing.json()] == [ADMIN_EMAIL, STAFF_EMAIL]
-    assert all(set(user) == USER_FIELDS for user in listing.json())
+    assert [user["email"] for user in listing.json()["items"]] == [ADMIN_EMAIL, STAFF_EMAIL]
+    assert all(set(user) == USER_FIELDS for user in listing.json()["items"])
     assert one.status_code == 200
-    assert one.json() == listing.json()[1]
+    assert one.json() == listing.json()["items"][1]
     assert one.json()["id"] == str(staff.id)
     assert "argon2" not in listing.text
 
@@ -322,7 +322,7 @@ def test_a_user_with_recorded_activity_cannot_be_deleted(
 def test_every_users_route_documents_its_error_answers(app: FastAPI) -> None:
     paths = app.openapi()["paths"]
     expected = {
-        ("get", USERS): {"200", "401", "403"},
+        ("get", USERS): {"200", "401", "403", "404"},
         ("post", USERS): {"201", "401", "403", "409"},
         ("get", f"{USERS}/{{user_id}}"): {"200", "401", "403", "404"},
         ("patch", f"{USERS}/{{user_id}}"): {"200", "401", "403", "404", "409"},

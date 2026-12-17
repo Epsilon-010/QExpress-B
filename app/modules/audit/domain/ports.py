@@ -17,8 +17,11 @@ class AuditActivityReader(Protocol):
 
 
 class AuditLogReader(Protocol):
-    def search(self, query: AuditQuery, limit: int, offset: int) -> Page[AuditEntry]:
-        """One page of the matching entries, the newest first; `total` counts every match."""
+    def search(self, query: AuditQuery, limit: int, after: UUID | None) -> Page[AuditEntry]:
+        """One page of the matching entries, the newest first; `total` counts every match.
+
+        The page starts after the row with the id `after`; without it, at the first one.
+        """
 
 
 class RecordDirectory(Protocol):

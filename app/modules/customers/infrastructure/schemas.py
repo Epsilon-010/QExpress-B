@@ -85,11 +85,16 @@ class CustomerOut(BaseModel):
 
 
 class CustomerPage(BaseModel):
-    """`total` counts every match, not only the ones in `items`."""
+    """`total` counts every match, not only the ones in `items`; `next_cursor` is null on the last page."""
 
     items: list[CustomerOut]
     total: int
+    next_cursor: UUID | None
 
     @classmethod
     def from_domain(cls, page: Page[Customer]) -> Self:
-        return cls(items=[CustomerOut.from_domain(customer) for customer in page.items], total=page.total)
+        return cls(
+            items=[CustomerOut.from_domain(customer) for customer in page.items],
+            total=page.total,
+            next_cursor=page.next_cursor,
+        )

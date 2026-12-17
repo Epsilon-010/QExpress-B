@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.workers.domain.worker import Worker
+from app.shared.domain.pagination import Page
 
 
 class WorkerRepository(Protocol):
@@ -19,5 +20,5 @@ class WorkerRepository(Protocol):
     def get_many(self, worker_ids: Collection[UUID]) -> list[Worker]:
         """The workers that exist among those ids, active or not, in no particular order."""
 
-    def list_all(self, active: bool | None = None) -> list[Worker]:
-        """Workers ordered by name; `active` keeps only the active or only the inactive ones."""
+    def search(self, active: bool | None, limit: int, after: UUID | None) -> Page[Worker]:
+        """One page of the workers ordered by name; `active` keeps only the active or only the inactive ones."""

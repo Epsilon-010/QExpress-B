@@ -31,8 +31,10 @@ class Directories:
         return {ORDER: 12} if ORDER in order_ids else {}
 
 
-def _list(log: InMemoryAuditLog, query: AuditQuery = ANYTHING, limit: int = 25, offset: int = 0) -> AuditReport:
-    return ListAuditEntries(log, Directories())(query, limit=limit, offset=offset)
+def _list(
+    log: InMemoryAuditLog, query: AuditQuery = ANYTHING, limit: int = 25, after: UUID | None = None
+) -> AuditReport:
+    return ListAuditEntries(log, Directories())(query, limit=limit, after=after)
 
 
 def _record(log: InMemoryAuditLog, entity_type: str, **fields: object) -> None:
@@ -86,7 +88,7 @@ def test_text_that_is_no_reference_is_never_looked_up() -> None:
     log, directories = InMemoryAuditLog(), Directories()
     _record(log, "service_order", after={"notes": str(CUSTOMER), "customer_id": "not an id", "dotted.name": 1})
 
-    report = ListAuditEntries(log, directories)(ANYTHING, limit=25, offset=0)
+    report = ListAuditEntries(log, directories)(ANYTHING, limit=25, after=None)
 
     assert directories.asked == {"user": {STAFF}}
     assert report.names == {STAFF: "Staff 1"}
@@ -108,7 +110,7 @@ def test_the_filters_and_the_page_reach_the_log() -> None:
         _record(log, "worker")
     _record(log, "customer")
 
-    report = _list(log, replace(ANYTHING, entity_type="worker"), limit=1, offset=2)
+    report = _list(log, replace(ANYTHING, entity_type="worker"), limit=1, after=log.entries[1].id)
 
-    assert report.total == 3
+    assert (report.total, report.next_cursor) == (3, None)
     assert [line.entry for line in report.lines] == [log.entries[0]]

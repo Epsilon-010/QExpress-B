@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from app.modules.workers.application.use_cases import CreateWorkerCommand, UpdateWorkerCommand
 from app.modules.workers.domain.worker import MAX_NAME_LENGTH, MAX_SPECIALTY_LENGTH, Worker
+from app.shared.domain.pagination import Page
 from app.shared.infrastructure.http.fields import OPTIONAL_TEXT_PATTERN, REQUIRED_TEXT_PATTERN, Input, OptionalPhone
 
 Name = Annotated[str, Field(min_length=1, max_length=MAX_NAME_LENGTH, pattern=REQUIRED_TEXT_PATTERN)]
@@ -58,4 +59,20 @@ class WorkerOut(BaseModel):
             specialty=worker.specialty,
             is_active=worker.is_active,
             created_at=worker.created_at,
+        )
+
+
+class WorkerPage(BaseModel):
+    """`total` counts every worker, not only the ones in `items`; `next_cursor` is null on the last page."""
+
+    items: list[WorkerOut]
+    total: int
+    next_cursor: UUID | None
+
+    @classmethod
+    def from_domain(cls, page: Page[Worker]) -> Self:
+        return cls(
+            items=[WorkerOut.from_domain(worker) for worker in page.items],
+            total=page.total,
+            next_cursor=page.next_cursor,
         )
