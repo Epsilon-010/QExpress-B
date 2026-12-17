@@ -5,11 +5,19 @@ import json
 from dataclasses import asdict, dataclass
 from uuid import UUID
 
+from app.modules.audit.application.audit_trail import AuditTrail
+from app.modules.audit.domain.audit import AuditAction
 from app.modules.customers.application.use_cases import CreateCustomerCommand, CustomerRegistrar
 from app.modules.orders.application.opening import OrderOpening, Reception
 from app.modules.orders.application.use_cases import OrderDetail, OrderDetails
-from app.modules.orders.domain.order import OrderRequest
-from app.modules.orders.domain.ports import OrderRepository
+from app.modules.orders.domain.inventory import (
+    INVENTORY_AUDIT_ENTITY,
+    InventoryAnswer,
+    build_inventory,
+    inventory_snapshot,
+)
+from app.modules.orders.domain.order import OrderRequest, ServiceOrder
+from app.modules.orders.domain.ports import InventoryCatalog, OrderRepository
 from app.modules.vehicles.application.use_cases import NewVehicle, VehicleRegistrar
 from app.shared.application.unit_of_work import UnitOfWork
 
@@ -18,16 +26,22 @@ from app.shared.application.unit_of_work import UnitOfWork
 class ReceiveVehicleCommand:
     """The customer and the vehicle are the id of a registered one or the data of a new one.
 
-    `request_id` makes it safe to send the same reception again.
+    `request_id` makes it safe to send the same reception again. `inventory` is the yes/no inventory
+    of the vehicle as it arrives, with the rules of replacing the inventory of an order.
     """
 
     request_id: UUID
     customer: UUID | CreateCustomerCommand
     vehicle: UUID | NewVehicle
     reception: Reception
+    inventory: tuple[InventoryAnswer, ...] = ()
 
     def request_of(self, actor_id: UUID) -> OrderRequest:
-        asked = json.dumps(asdict(self) | {"actor_id": actor_id}, default=str, sort_keys=True)
+        asked_for = asdict(self) | {"actor_id": actor_id}
+        # Left out when empty, so a reception stored before the inventory came here keeps its fingerprint.
+        if not self.inventory:
+            del asked_for["inventory"]
+        asked = json.dumps(asked_for, default=str, sort_keys=True)
         return OrderRequest(id=self.request_id, fingerprint=hashlib.sha256(asked.encode()).hexdigest())
 
 
@@ -42,8 +56,12 @@ class ReceiveVehicle:
         customers: CustomerRegistrar,
         vehicles: VehicleRegistrar,
         details: OrderDetails,
+        catalog: InventoryCatalog,
+        audit: AuditTrail,
     ) -> None:
         self._uow = uow
+        self._catalog = catalog
+        self._audit = audit
         self._orders = orders
         self._opening = opening
         self._customers = customers
@@ -61,8 +79,23 @@ class ReceiveVehicle:
             customer_id = self._customer_id(actor_id, command.customer)
             vehicle_id = self._vehicle_id(actor_id, customer_id, command.vehicle)
             order = self._opening.open(actor_id, customer_id, vehicle_id, command.reception, request)
+            self._store_inventory(actor_id, order, command.inventory)
             self._uow.commit()
         return self._details(order)
+
+    def _store_inventory(self, actor_id: UUID, order: ServiceOrder, answers: tuple[InventoryAnswer, ...]) -> None:
+        if not answers:
+            return
+        items = build_inventory(order.id, answers, self._catalog.list_active())
+        self._orders.replace_inventory(order.id, items)
+        self._audit.record(
+            actor_id=actor_id,
+            action=AuditAction.CREATE,
+            entity_type=INVENTORY_AUDIT_ENTITY,
+            entity_id=order.id,
+            after=inventory_snapshot(items),
+            order_id=order.id,
+        )
 
     def _customer_id(self, actor_id: UUID, customer: UUID | CreateCustomerCommand) -> UUID:
         return customer if isinstance(customer, UUID) else self._customers.register(actor_id, customer).id

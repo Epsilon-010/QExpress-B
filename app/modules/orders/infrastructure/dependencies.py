@@ -117,6 +117,8 @@ def get_receive_vehicle(session: SessionDep, details: DetailsDep, clock: ClockDe
         CustomerRegistrar(SqlAlchemyCustomerRepository(session), audit, clock),
         VehicleRegistrar(SqlAlchemyVehicleRepository(session), _customers(session), audit, clock),
         details,
+        SqlAlchemyInventoryCatalog(session),
+        audit,
     )
 
 

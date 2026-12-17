@@ -154,11 +154,20 @@ class OrderCreate(ReceptionIn):
         return CreateOrderCommand(customer_id=self.customer_id, vehicle_id=self.vehicle_id, **vars(self.to_reception()))
 
 
+class InventoryItemIn(Input):
+    """A yes/no concept takes `present` and may carry a note; a text concept takes only its `note`."""
+
+    concept_id: UUID
+    present: StrictBool | None = None
+    note: InventoryNote | None = None
+
+
 class OrderReceive(ReceptionIn):
     """The reception of a vehicle with whatever is not registered yet, stored together or not at all.
 
     `customer` and `vehicle` are the id of a registered one or the data of a new one; the rules of the
-    order are the ones of `OrderCreate`.
+    order are the ones of `OrderCreate`. `inventory` is optional and takes the items of
+    `PUT /orders/{order_id}/inventory`, with its rules (422 when one is wrong, and nothing is stored).
 
     `request_id` is an id the caller makes up for this reception. Sending the same request again
     answers like the first time and stores nothing else; the same id with other data, once stored, is a 409.
@@ -167,6 +176,7 @@ class OrderReceive(ReceptionIn):
     request_id: UUID
     customer: UUID | CustomerCreate
     vehicle: UUID | NewVehicleIn
+    inventory: Annotated[list[InventoryItemIn], Field(default_factory=list, max_length=MAX_INVENTORY_ITEMS)]
 
     def to_command(self) -> ReceiveVehicleCommand:
         return ReceiveVehicleCommand(
@@ -174,6 +184,7 @@ class OrderReceive(ReceptionIn):
             customer=self.customer if isinstance(self.customer, UUID) else self.customer.to_command(),
             vehicle=self.vehicle if isinstance(self.vehicle, UUID) else self.vehicle.to_new_vehicle(),
             reception=self.to_reception(),
+            inventory=tuple(InventoryAnswer(item.concept_id, item.present, item.note) for item in self.inventory),
         )
 
 
@@ -372,14 +383,6 @@ class BalanceOut(BaseModel):
             paid_cents=balance.paid_cents,
             due_cents=balance.due_cents,
         )
-
-
-class InventoryItemIn(Input):
-    """A yes/no concept takes `present` and may carry a note; a text concept takes only its `note`."""
-
-    concept_id: UUID
-    present: StrictBool | None = None
-    note: InventoryNote | None = None
 
 
 class InventoryReplace(Input):
